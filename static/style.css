@@ -98,7 +98,7 @@ h2 {
 }
 
 .board-meta { margin-top: 3px; }
-.board-meta span { margin-inline: 3px; }
+.board-meta span[aria-hidden] { margin-inline: 3px; }
 .status[data-complete="true"] { color: var(--accent); }
 
 .maze-grid {
@@ -117,6 +117,7 @@ h2 {
 .passage { --cell-color: var(--passage); }
 .explored { --cell-color: var(--explored); }
 .current { --cell-color: var(--current); }
+.cell.current:is(.start, .goal) { box-shadow: inset 0 0 0 2px var(--current); }
 .path { --cell-color: var(--path); }
 .start { --cell-color: var(--start); }
 .goal { --cell-color: var(--goal); }
