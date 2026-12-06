@@ -1,6 +1,11 @@
+from functools import lru_cache
+from json import load
 from math import ceil
+from pathlib import Path
+from random import Random
 
-from algorithms import ALGORITHMS, STRATEGIES
+from algorithms import ALGORITHMS, LEARNERS, STRATEGIES, astar
+from algorithms.local import LocalMaze, greedy_choice, rollout, run_linear
 
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
 UINT32_MASK = 2**32 - 1
@@ -59,5 +64,22 @@ def generate_maze(size, seed, loops):
     return {"size": size, "open": passages, "start": start, "goal": goal}
 
 
-def simulate(maze, algorithm):
+@lru_cache(maxsize=1)
+def web_models():
+    with Path(__file__).with_name("baseline_models.json").open(encoding="utf-8") as file:
+        return load(file)
+
+
+def simulate(maze, algorithm, *, seed=0, weights=None, utilities=False):
+    if algorithm in LEARNERS:
+        if weights is None:
+            weights = web_models()[algorithm]["weights"]
+        return run_linear(maze, weights, utilities=utilities)
+    if algorithm == "astar_euclidean":
+        return astar.run(maze, euclidean=True)
+    if algorithm == "random_local":
+        random = Random(seed)
+        return rollout(LocalMaze(maze), lambda features, options: random.choice(options))
+    if algorithm == "greedy_local":
+        return rollout(LocalMaze(maze), greedy_choice)
     return STRATEGIES.get(algorithm, STRATEGIES["bfs"]).run(maze)

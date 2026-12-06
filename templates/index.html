@@ -59,8 +59,21 @@
           </div>
           <dl class="stats">
             <div><dt>Cells explored</dt><dd id="explored">0</dd></div>
-            <div><dt>Path length</dt><dd id="path-length">—</dd></div>
+            <div><dt>Moves</dt><dd id="moves">—</dd></div>
+            <div><dt>Shortest route</dt><dd id="shortest-moves">—</dd></div>
+            <div><dt>Efficiency</dt><dd id="efficiency">—</dd></div>
+            <div><dt>Path stretch</dt><dd id="path-stretch">—</dd></div>
+            <div><dt>Search expansions</dt><dd id="expansions">—</dd></div>
+            <div><dt>Compute time</dt><dd id="compute-time">—</dd></div>
           </dl>
+          <div class="action-scores" id="action-scores" hidden>
+            <p>Last move scores</p>
+            <dl class="stats">
+              {% for direction in ('Up', 'Right', 'Down', 'Left') %}
+                <div><dt>{{ direction }}</dt><dd data-action="{{ loop.index0 }}">—</dd></div>
+              {% endfor %}
+            </dl>
+          </div>
         </section>
 
         <section class="panel control-panel settings-panel" aria-labelledby="settings-heading">

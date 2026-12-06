@@ -7,3 +7,4 @@ package-lock.json
 /.venv/
 __pycache__/
 *.py[cod]
+/benchmark-results.json

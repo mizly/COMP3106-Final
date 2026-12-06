@@ -9,7 +9,16 @@ const step = document.getElementById("step");
 const reset = document.getElementById("reset");
 const speed = document.getElementById("speed");
 const exploredCount = document.getElementById("explored");
-const pathLength = document.getElementById("path-length");
+const metricsFields = {
+  moves: document.getElementById("moves"),
+  shortest: document.getElementById("shortest-moves"),
+  efficiency: document.getElementById("efficiency"),
+  stretch: document.getElementById("path-stretch"),
+  expansions: document.getElementById("expansions"),
+  time: document.getElementById("compute-time"),
+};
+const actionScores = document.getElementById("action-scores");
+const actionValues = [...actionScores.querySelectorAll("[data-action]")];
 const seedField = document.getElementById("seed");
 
 let result = initial.result;
@@ -21,7 +30,8 @@ let failed = false;
 let cells = [];
 
 function frameCount() {
-  return result.trace.steps.length + result.trace.path.length;
+  const { trace } = result;
+  return trace.steps.length + (trace.trajectory ? 0 : trace.path.length);
 }
 
 function renderBoard() {
@@ -37,13 +47,14 @@ function renderBoard() {
 }
 
 function renderPlayback() {
-  const { maze, trace } = result;
+  const { maze, trace, metrics } = result;
   const explored = new Set(trace.steps.slice(0, cursor));
-  const path = new Set(trace.path.slice(0, Math.max(0, cursor - trace.steps.length)));
   const current = trace.steps[cursor - 1];
   const atEnd = cursor === frameCount();
   const playing = timer !== null;
   const complete = !pending && !failed && atEnd;
+  const pathFrames = trace.trajectory ? (complete ? trace.path.length : 0) : cursor - trace.steps.length;
+  const path = new Set(trace.path.slice(0, Math.max(0, pathFrames)));
 
   cells.forEach((cell, index) => {
     let state = maze.open[index] ? "passage" : "wall";
@@ -55,14 +66,14 @@ function renderPlayback() {
   });
 
   let statusLabel = "Ready";
-  let buttonLabel = "Run search";
+  let buttonLabel = trace.trajectory ? "Run policy" : "Run search";
   if (pending) {
     statusLabel = "Loading simulation…";
   } else if (failed) {
     statusLabel = "Could not load simulation";
     buttonLabel = "Retry";
   } else if (complete) {
-    statusLabel = trace.path.length ? "Path found" : "No path found";
+    statusLabel = metrics.success ? "Path found" : (trace.trajectory ? "Goal not reached" : "No path found");
     buttonLabel = "Replay";
   } else if (playing) {
     statusLabel = "Running";
@@ -77,7 +88,23 @@ function renderPlayback() {
   playLabel.textContent = buttonLabel;
   playIcon.className = playing ? "pause-icon" : "play-icon";
   exploredCount.textContent = explored.size;
-  pathLength.textContent = complete && trace.path.length ? `${trace.path.length - 1} moves` : "—";
+  metricsFields.moves.textContent = trace.trajectory ? Math.max(0, cursor - 1) : (complete ? metrics.moves : "—");
+  metricsFields.shortest.textContent = complete ? (metrics.shortest_moves ?? "—") : "—";
+  metricsFields.efficiency.textContent = complete ? metrics.efficiency.toFixed(3) : "—";
+  metricsFields.stretch.textContent = complete && metrics.path_stretch !== null ? `${metrics.path_stretch.toFixed(2)}×` : "—";
+  metricsFields.expansions.textContent = complete ? (metrics.search_expansions ?? "—") : "—";
+  metricsFields.time.textContent = complete ? `${metrics.test_ms.toFixed(2)} ms` : "—";
+
+  actionScores.hidden = !trace.decisions || Boolean(pending) || failed;
+  if (!actionScores.hidden) {
+    const decision = trace.decisions[cursor - 2];
+    actionValues.forEach((element, action) => {
+      const value = decision?.values[action];
+      const selected = decision?.action === action;
+      element.textContent = value == null ? "—" : `${value.toFixed(3)}${selected ? " ✓" : ""}`;
+      element.dataset.selected = String(selected);
+    });
+  }
   play.disabled = Boolean(pending);
   step.disabled = Boolean(pending) || failed || atEnd || playing;
   reset.disabled = Boolean(pending) || failed || (!playing && cursor === 0);

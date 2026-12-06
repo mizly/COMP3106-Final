@@ -184,7 +184,7 @@ h2 {
 
 .algorithm-picker {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
   margin: 0;
   padding: 3px;
@@ -278,6 +278,17 @@ select {
   font-weight: 675;
   font-variant-numeric: tabular-nums;
 }
+
+.action-scores {
+  border-top: 1px solid var(--line);
+  margin-top: 13px;
+  padding-top: 10px;
+}
+
+.action-scores p { font-size: 0.875rem; }
+.action-scores .stats { border: 0; padding-top: 6px; }
+.action-scores dd { font-size: 1rem; }
+.action-scores dd[data-selected="true"] { color: var(--accent); }
 
 .settings-panel h2 { margin-bottom: 12px; }
 .settings-panel label:not(.loop-option) { display: block; margin-bottom: 5px; }
