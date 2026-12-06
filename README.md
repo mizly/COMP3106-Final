@@ -1,6 +1,6 @@
 # FlyMaze
 
-FlyMaze runs maze generation, BFS, DFS, A*, and a fly simulation in Python.
+FlyMaze generates mazes and runs search strategies in Python.
 The browser renders the maze and replays the steps returned by Flask.
 
 ## Run locally
@@ -18,15 +18,16 @@ Open [FlyMaze](http://127.0.0.1:5000).
 
 ## Develop simulations
 
-Edit `simulate_fly(maze)` in [simulation.py](simulation.py) to change the fly
-behavior. The starter model begins facing east, favors unvisited passages
-straight ahead, and retraces its steps when it runs out of unvisited neighbors.
+Each strategy lives in its own file in [algorithms](algorithms). To add one,
+define `LABEL`, `DESCRIPTION`, and `run(maze)` in a new module, then register
+the module in `STRATEGIES` in [algorithms/__init__.py](algorithms/__init__.py).
+The simulation calls the registered strategy's `run(maze)` directly.
+
+Fly currently uses A*. Its entry point is in [algorithms/fly.py](algorithms/fly.py).
 
 The maze uses zero-based cell indices in row-major order. A trace contains
 `steps` in playback order and a `path` from start to goal, or an empty path
-when the goal is unreachable. Fly steps record every move, including
-backtracking, and may revisit cells. The path shows the route recovered at the
-end of the run.
+when the goal is unreachable.
 
 The browser calls `GET /api/simulation` with the maze settings and algorithm.
 For example, request `/api/simulation?size=21&seed=3106&loops=true&algorithm=fly`.
