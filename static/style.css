@@ -198,10 +198,12 @@ h2 {
   display: grid;
   place-items: center;
   min-height: 35px;
+  padding-inline: 4px;
   border-radius: 4px;
   color: var(--muted);
   font-size: 0.875rem;
   font-weight: 650;
+  text-align: center;
   cursor: pointer;
 }
 

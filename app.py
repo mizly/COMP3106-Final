@@ -1,5 +1,6 @@
 from flask import Flask, jsonify, render_template, request
 
+from algorithms import EXPLORATION_BASELINES
 from metrics import timed_simulation
 from simulation import ALGORITHMS, LEARNERS, generate_maze, web_models
 
@@ -13,8 +14,9 @@ DEFAULT_SETTINGS = {"size": 21, "seed": 3106, "loops": True, "algorithm": "bfs"}
 def run_simulation(settings):
     maze = generate_maze(settings["size"], settings["seed"], settings["loops"])
     algorithm = settings["algorithm"]
-    learned = algorithm in LEARNERS
-    weights = web_models()[algorithm]["weights"] if learned else None
+    learner = EXPLORATION_BASELINES.get(algorithm, algorithm)
+    learned = learner in LEARNERS
+    weights = web_models()[learner]["weights"] if learned else None
     trace, metrics = timed_simulation(
         maze, algorithm, seed=settings["seed"], weights=weights, utilities=learned,
     )

@@ -4,7 +4,7 @@ from math import ceil
 from pathlib import Path
 from random import Random
 
-from algorithms import ALGORITHMS, LEARNERS, STRATEGIES, astar
+from algorithms import ALGORITHMS, EXPLORATION_BASELINES, LEARNERS, STRATEGIES, astar
 from algorithms.local import LocalMaze, greedy_choice, rollout, run_linear
 
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
@@ -71,10 +71,11 @@ def web_models():
 
 
 def simulate(maze, algorithm, *, seed=0, weights=None, utilities=False):
-    if algorithm in LEARNERS:
+    learner = EXPLORATION_BASELINES.get(algorithm, algorithm)
+    if learner in LEARNERS:
         if weights is None:
-            weights = web_models()[algorithm]["weights"]
-        return run_linear(maze, weights, utilities=utilities)
+            weights = web_models()[learner]["weights"]
+        return run_linear(maze, weights, utilities=utilities, explore=algorithm in EXPLORATION_BASELINES)
     if algorithm == "astar_euclidean":
         return astar.run(maze, euclidean=True)
     if algorithm == "random_local":

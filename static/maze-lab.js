@@ -18,6 +18,7 @@ const metricsFields = {
   time: document.getElementById("compute-time"),
 };
 const actionScores = document.getElementById("action-scores");
+const actionScoresLabel = document.getElementById("action-scores-label");
 const actionValues = [...actionScores.querySelectorAll("[data-action]")];
 const seedField = document.getElementById("seed");
 
@@ -98,6 +99,7 @@ function renderPlayback() {
   actionScores.hidden = !trace.decisions || Boolean(pending) || failed;
   if (!actionScores.hidden) {
     const decision = trace.decisions[cursor - 2];
+    actionScoresLabel.textContent = decision?.explored ? "Last move scores · explored a less-used exit" : "Last move scores";
     actionValues.forEach((element, action) => {
       const value = decision?.values[action];
       const selected = decision?.action === action;

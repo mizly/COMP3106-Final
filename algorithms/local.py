@@ -76,13 +76,14 @@ def greedy_choice(features, options):
     return max(options, key=lambda option: scores[option[0]])
 
 
-def rollout(environment, choose, *, weights=None, utilities=False, move_budget=None):
+def rollout(environment, choose, *, weights=None, utilities=False, move_budget=None, explore=False):
     cell = environment.start
     goal = environment.goal
     previous = None
     visits = {cell: 1}
     steps = [cell]
     decisions = []
+    attempts_by_cell = {}
     limit = environment.limit if move_budget is None else min(environment.limit, move_budget)
 
     while cell != goal and len(steps) <= limit:
@@ -90,12 +91,25 @@ def rollout(environment, choose, *, weights=None, utilities=False, move_budget=N
         if not options:
             break
         features = environment.features(cell, previous, visits)
-        action, next_cell = choose(features, options)
+        if explore:
+            attempts = attempts_by_cell.setdefault(cell, [0] * ACTION_COUNT)
+            # Prefer untried moves, then the least-used moves once every exit has been tried.
+            # The learned score breaks ties, including the first visit to each cell.
+            action, next_cell = max(
+                options, key=lambda option: (-attempts[option[0]], action_value(weights, option[0], features)),
+            )
+            attempts[action] += 1
+        else:
+            action, next_cell = choose(features, options)
         if utilities:
             values = [None] * ACTION_COUNT
             for valid_action, _ in options:
                 values[valid_action] = action_value(weights, valid_action, features)
-            decisions.append({"action": action, "values": values})
+            decision = {"action": action, "values": values}
+            if explore:
+                greedy_action = max(options, key=lambda option: values[option[0]])[0]
+                decision["explored"] = action != greedy_action
+            decisions.append(decision)
         cell, previous = next_cell, action
         visits[cell] = visits.get(cell, 0) + 1
         steps.append(cell)
@@ -106,10 +120,11 @@ def rollout(environment, choose, *, weights=None, utilities=False, move_budget=N
     return result
 
 
-def run_linear(maze, weights, *, utilities=False):
+def run_linear(maze, weights, *, utilities=False, explore=False):
     return rollout(
         LocalMaze(maze),
         lambda features, options: linear_choice(weights, features, options),
         weights=weights,
         utilities=utilities,
+        explore=explore,
     )

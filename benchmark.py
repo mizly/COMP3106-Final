@@ -9,7 +9,7 @@ from random import Random
 from statistics import mean, stdev
 from time import perf_counter
 
-from algorithms import LEARNERS
+from algorithms import EXPLORATION_BASELINES, LEARNERS
 from algorithms.local import LocalMaze
 from metrics import summarize, timed_simulation
 from simulation import generate_maze
@@ -106,6 +106,27 @@ def write_json(path, data):
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
+def evaluate_exploration(methods, test_splits):
+    for variant, baseline in EXPLORATION_BASELINES.items():
+        method = methods[baseline]
+        selected = next(trial for trial in method["trials"] if trial["settings"] == method["settings"])
+        runs = [
+            {"seed": run["seed"], **{
+                name: evaluate(variant, mazes, run["checkpoint"]["weights"])
+                for name, mazes in test_splits.items()
+            }}
+            for run in selected["runs"]
+        ]
+        methods[variant] = {
+            "baseline": baseline,
+            "runs": runs,
+            **{
+                name: across_seeds([run[name]["summary"] for run in runs])
+                for name in test_splits
+            },
+        }
+
+
 def run(args):
     splits = maze_splits(args.maze_seed)
     environments = [LocalMaze(maze, training=True) for _, maze in splits["training"]]
@@ -161,6 +182,7 @@ def run(args):
                 for name in test_splits
             },
         }
+    evaluate_exploration(methods, {name: splits[name] for name in test_splits})
     write_json(args.output, report)
     if args.web_models:
         write_json(args.web_models, models)
