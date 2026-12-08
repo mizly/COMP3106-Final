@@ -8,3 +8,4 @@ package-lock.json
 __pycache__/
 *.py[cod]
 /benchmark-results.json
+COMP3106_Final_Project.pdf
