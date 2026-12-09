@@ -1,6 +1,8 @@
-"""Transition-budgeted training for the three non-fly linear policies."""
+"""Transition-budgeted training for maze policies."""
 
 from random import Random
+
+import numpy as np
 
 from algorithms import monte_carlo, q_learning
 from algorithms.local import ACTION_COUNT, FEATURE_COUNT, linear_choice, rollout
@@ -24,7 +26,7 @@ def train_rl(algorithm, environments, seed, budget, interval, rate, final_epsilo
                 action, next_cell = random.choice(options)
             else:
                 action, next_cell = linear_choice(weights, features, options)
-            reward = environment.reward(cell, next_cell, visits)
+            reward = environment.reward(next_cell, visits)
             visits[next_cell] = visits.get(next_cell, 0) + 1
             done = next_cell == environment.goal or move == environment.limit
             next_features = None if done else environment.features(next_cell, action, visits)
@@ -45,13 +47,37 @@ def train_rl(algorithm, environments, seed, budget, interval, rate, final_epsilo
 
 
 def train_evolution(environments, seed, budget, interval, mutation_sd=0.05):
-    random = Random(seed)
-
-    def mutate(weights):
+    def mutate(weights, random):
         return [[weight + random.gauss(0, mutation_sd) for weight in row] for row in weights]
 
-    best = [[0.0] * FEATURE_COUNT for _ in range(ACTION_COUNT)]
-    candidates = [mutate(best) for _ in range(16)]
+    initial = [[0.0] * FEATURE_COUNT for _ in range(ACTION_COUNT)]
+
+    def controller(weights):
+        return lambda features, options: linear_choice(weights, features, options)
+
+    yield from evolve(environments, seed, budget, interval, initial, mutate, controller)
+
+
+def train_fly_evolution(policy, environments, seed, budget, interval, mutation_sd=0.05):
+    rng = np.random.default_rng(seed % 2**64)
+
+    def mutate(readout, _):
+        return readout + rng.normal(0, mutation_sd, readout.shape).astype(np.float32)
+
+    for transitions, readout in evolve(
+        environments, seed, budget, interval, policy.readout, mutate,
+        lambda readout: policy.with_readout(readout).controller()[0],
+        keep_initial=True, visit_aware=True,
+    ):
+        yield transitions, policy.with_readout(readout)
+
+
+def evolve(environments, seed, budget, interval, initial, mutate, controller, *,
+           keep_initial=False, visit_aware=False):
+    random = Random(seed)
+    best = initial
+    candidates = [best] if keep_initial else []
+    candidates += [mutate(best, random) for _ in range(16 - len(candidates))]
     transitions = 0
     checkpoint = interval
     while transitions < budget:
@@ -65,8 +91,9 @@ def train_evolution(environments, seed, budget, interval, mutation_sd=0.05):
                     return
                 trace = rollout(
                     environment,
-                    lambda features, options: linear_choice(weights, features, options),
+                    controller(weights),
                     move_budget=budget - transitions,
+                    visit_aware=visit_aware,
                 )
                 steps = trace["steps"]
                 transitions += len(steps) - 1
@@ -74,8 +101,8 @@ def train_evolution(environments, seed, budget, interval, mutation_sd=0.05):
                     yield transitions, best
                     return
                 visits = {steps[0]: 1}
-                for cell, next_cell in zip(steps, steps[1:]):
-                    total_reward += environment.reward(cell, next_cell, visits)
+                for next_cell in steps[1:]:
+                    total_reward += environment.reward(next_cell, visits)
                     visits[next_cell] = visits.get(next_cell, 0) + 1
             ranked.append((total_reward / len(batch), weights))
 
@@ -84,4 +111,4 @@ def train_evolution(environments, seed, budget, interval, mutation_sd=0.05):
         if transitions >= checkpoint or transitions == budget:
             yield transitions, best
             checkpoint = (transitions // interval + 1) * interval
-        candidates = [best, *(mutate(random.choice(parents)) for _ in range(15))]
+        candidates = [best, *(mutate(random.choice(parents), random) for _ in range(15))]

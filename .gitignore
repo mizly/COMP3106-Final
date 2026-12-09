@@ -10,3 +10,4 @@ __pycache__/
 /benchmark-results.json
 *.pdf
 *.tex
+/reports

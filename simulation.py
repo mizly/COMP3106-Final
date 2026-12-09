@@ -4,10 +4,13 @@ from math import ceil
 from pathlib import Path
 from random import Random
 
-from algorithms import ALGORITHMS, EXPLORATION_BASELINES, LEARNERS, STRATEGIES, astar
-from algorithms.local import LocalMaze, greedy_choice, rollout, run_linear
+from algorithms import ALGORITHMS, EXPLORATION_BASELINES, LEARNERS, STRATEGIES, fly
+from algorithms.local import LocalMaze, least_visited, rollout, run_linear
 
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
+TRAINING_MAZE_SIZES = (11, 15)
+LARGER_MAZE_SIZES = (21, 31, 41, 51, 61, 71, 81, 91, 101)
+MAZE_SIZES = TRAINING_MAZE_SIZES + LARGER_MAZE_SIZES
 UINT32_MASK = 2**32 - 1
 
 
@@ -25,7 +28,6 @@ def generate_maze(size, seed, loops):
     random = seeded_random(seed)
     passages = [False] * (size * size)
     start = size + 1
-    goal = size * (size - 2) + size - 2
     stack = [start]
     passages[start] = True
 
@@ -61,6 +63,8 @@ def generate_maze(size, seed, loops):
             walls[index] = walls[-1]
             walls.pop()
 
+    exits = [cell for cell, is_open in enumerate(passages) if is_open and cell != start]
+    goal = Random(f"maze exit {seed}").choice(exits)
     return {"size": size, "open": passages, "start": start, "goal": goal}
 
 
@@ -71,16 +75,19 @@ def web_models():
 
 
 def simulate(maze, algorithm, *, seed=0, weights=None, utilities=False):
+    if algorithm in fly.ALGORITHMS:
+        policy = fly.web_policy(algorithm) if weights is None else weights
+        return fly.run(maze, policy=policy, utilities=utilities)
     learner = EXPLORATION_BASELINES.get(algorithm, algorithm)
     if learner in LEARNERS:
         if weights is None:
             weights = web_models()[learner]["weights"]
         return run_linear(maze, weights, utilities=utilities, explore=algorithm in EXPLORATION_BASELINES)
-    if algorithm == "astar_euclidean":
-        return astar.run(maze, euclidean=True)
-    if algorithm == "random_local":
+    if algorithm == "marker_only":
         random = Random(seed)
-        return rollout(LocalMaze(maze), lambda features, options: random.choice(options))
-    if algorithm == "greedy_local":
-        return rollout(LocalMaze(maze), greedy_choice)
+        return rollout(
+            LocalMaze(maze),
+            lambda features, options, visits: random.choice(least_visited(options, visits)),
+            visit_aware=True,
+        )
     return STRATEGIES.get(algorithm, STRATEGIES["bfs"]).run(maze)

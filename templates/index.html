@@ -21,7 +21,7 @@
           </div>
           <div class="maze-grid" id="maze-board" role="img"></div>
           <ul class="legend" aria-label="Maze legend">
-            {% for state, label in [('start', 'Start'), ('goal', 'Goal'), ('explored', 'Explored'), ('current', 'Current'), ('path', 'Path')] %}
+            {% for state, label in [('start', 'Start'), ('goal', 'Exit'), ('explored', 'Explored'), ('current', 'Current'), ('path', 'Path')] %}
               <li><span class="swatch {{ state }}" aria-hidden="true"></span>{{ label }}</li>
             {% endfor %}
           </ul>
@@ -71,6 +71,14 @@
             <dl class="stats">
               {% for direction in ('Up', 'Right', 'Down', 'Left') %}
                 <div><dt>{{ direction }}</dt><dd data-action="{{ loop.index0 }}">—</dd></div>
+              {% endfor %}
+            </dl>
+          </div>
+          <div class="action-scores" id="neuron-activity" hidden>
+            <p>Mean absolute neuron activity</p>
+            <dl class="stats">
+              {% for cell_type in cell_types %}
+                <div><dt>{{ cell_type }}</dt><dd data-cell-type="{{ loop.index0 }}">—</dd></div>
               {% endfor %}
             </dl>
           </div>

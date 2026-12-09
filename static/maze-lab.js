@@ -20,6 +20,8 @@ const metricsFields = {
 const actionScores = document.getElementById("action-scores");
 const actionScoresLabel = document.getElementById("action-scores-label");
 const actionValues = [...actionScores.querySelectorAll("[data-action]")];
+const neuronActivity = document.getElementById("neuron-activity");
+const activityValues = [...neuronActivity.querySelectorAll("[data-cell-type]")];
 const seedField = document.getElementById("seed");
 
 let result = initial.result;
@@ -38,7 +40,9 @@ function frameCount() {
 function renderBoard() {
   const { maze } = result;
   board.style.setProperty("--size", maze.size);
-  board.setAttribute("aria-label", `${maze.size} by ${maze.size} maze with the start at top left and the goal at bottom right`);
+  const exitRow = Math.floor(maze.goal / maze.size) + 1;
+  const exitColumn = maze.goal % maze.size + 1;
+  board.setAttribute("aria-label", `${maze.size} by ${maze.size} maze with the start at top left and the exit at row ${exitRow}, column ${exitColumn}`);
   document.getElementById("maze-size").textContent = `${maze.size} × ${maze.size}`;
   document.getElementById("maze-seed").textContent = result.settings.seed;
 
@@ -63,7 +67,8 @@ function renderPlayback() {
     if (path.has(index)) state = "path";
     if (index === maze.start) state = "start";
     if (index === maze.goal) state = "goal";
-    cell.className = `cell ${state}${index === current ? " current" : ""}`;
+    const className = `cell ${state}${index === current ? " current" : ""}`;
+    if (cell.className !== className) cell.className = className;
   });
 
   let statusLabel = "Ready";
@@ -97,14 +102,28 @@ function renderPlayback() {
   metricsFields.time.textContent = complete ? `${metrics.test_ms.toFixed(2)} ms` : "—";
 
   actionScores.hidden = !trace.decisions || Boolean(pending) || failed;
+  const decision = trace.decisions?.[cursor - 2];
   if (!actionScores.hidden) {
-    const decision = trace.decisions[cursor - 2];
-    actionScoresLabel.textContent = decision?.explored ? "Last move scores · explored a less-used exit" : "Last move scores";
+    if (decision?.markers) {
+      actionScoresLabel.textContent = decision.explored
+        ? "Last move scores · favored a less-visited square"
+        : "Last move scores and destination visits";
+    } else {
+      actionScoresLabel.textContent = decision?.explored ? "Last move scores · tried a less-used direction" : "Last move scores";
+    }
     actionValues.forEach((element, action) => {
       const value = decision?.values[action];
+      const visits = decision?.markers?.[action];
+      const mark = visits == null ? "" : ` · ${visits} ${visits === 1 ? "visit" : "visits"}`;
       const selected = decision?.action === action;
-      element.textContent = value == null ? "—" : `${value.toFixed(3)}${selected ? " ✓" : ""}`;
+      element.textContent = value == null ? "—" : `${value.toFixed(3)}${mark}${selected ? " ✓" : ""}`;
       element.dataset.selected = String(selected);
+    });
+  }
+  neuronActivity.hidden = !trace.activity_labels || Boolean(pending) || failed;
+  if (!neuronActivity.hidden) {
+    activityValues.forEach((element, index) => {
+      element.textContent = decision?.activity[index]?.toFixed(3) ?? "—";
     });
   }
   play.disabled = Boolean(pending);

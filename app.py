@@ -1,12 +1,11 @@
 from flask import Flask, jsonify, render_template, request
 
-from algorithms import EXPLORATION_BASELINES
+from algorithms import EXPLORATION_BASELINES, fly
 from metrics import timed_simulation
-from simulation import ALGORITHMS, LEARNERS, generate_maze, web_models
+from simulation import ALGORITHMS, LEARNERS, MAZE_SIZES, generate_maze, web_models
 
 app = Flask(__name__)
 
-SIZES = (11, 15, 21)
 MAX_SEED = 2**32 - 1
 DEFAULT_SETTINGS = {"size": 21, "seed": 3106, "loops": True, "algorithm": "bfs"}
 
@@ -18,7 +17,8 @@ def run_simulation(settings):
     learned = learner in LEARNERS
     weights = web_models()[learner]["weights"] if learned else None
     trace, metrics = timed_simulation(
-        maze, algorithm, seed=settings["seed"], weights=weights, utilities=learned,
+        maze, algorithm, seed=settings["seed"], weights=weights,
+        utilities=learned or algorithm in fly.ALGORITHMS,
     )
     return {
         "settings": settings,
@@ -34,7 +34,8 @@ def index():
         "index.html",
         initial=run_simulation(DEFAULT_SETTINGS),
         algorithms=ALGORITHMS,
-        sizes=SIZES,
+        cell_types=fly.CELL_TYPES,
+        sizes=MAZE_SIZES,
         max_seed=MAX_SEED,
     )
 
@@ -47,8 +48,9 @@ def simulation():
     except ValueError:
         return jsonify(error="Size and seed must be integers."), 400
 
-    if size not in SIZES:
-        return jsonify(error="Size must be 11, 15, or 21."), 400
+    if size not in MAZE_SIZES:
+        choices = ", ".join(map(str, MAZE_SIZES))
+        return jsonify(error=f"Choose one of these maze sizes: {choices}."), 400
     if not 0 <= seed <= MAX_SEED:
         return jsonify(error=f"Seed must be between 0 and {MAX_SEED}."), 400
 
@@ -59,6 +61,8 @@ def simulation():
     algorithm = request.args.get("algorithm", DEFAULT_SETTINGS["algorithm"])
     if algorithm not in ALGORITHMS:
         return jsonify(error="Unknown simulation algorithm."), 400
+    if algorithm in fly.ALGORITHMS and not fly.MODEL_FILE.is_file():
+        return jsonify(error="Fly checkpoints are unavailable. Train them with benchmark.py --fly-models."), 503
 
     return jsonify(run_simulation({
         "size": size,
