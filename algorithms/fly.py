@@ -24,6 +24,11 @@ _CELL_TYPES_FILE = _DATA_DIR / "consolidated_cell_types.csv.gz"
 _CONNECTIONS_FILE = _DATA_DIR / "connections_princeton.csv.gz"
 MODEL_FILE = _ROOT / "fly_models.npz"
 CELL_TYPES = ("EPG", "PEG", "PEN_a/PEN1", "PEN_b/PEN2", "Delta7")
+CIRCUITS = {
+    "compass": CELL_TYPES,
+    "pfl3": (*CELL_TYPES, "PFL3"),
+    "steering": (*CELL_TYPES, "PFL3", "FC2A", "FC2B", "FC2C"),
+}
 _MODEL_FIELDS = ("recurrent", "cell_types", "projection", "bias", "leak_logits", "readout")
 
 
@@ -32,6 +37,7 @@ class Connectome:
     neuron_ids: tuple[int, ...]
     cell_types: np.ndarray
     counts: np.ndarray
+    labels: tuple[str, ...] = CELL_TYPES
 
 
 def _open_csv(path):
@@ -39,10 +45,11 @@ def _open_csv(path):
     return opener(path, "rt", encoding="utf-8", newline="")
 
 
-@lru_cache(maxsize=1)
-def load_circuit(cell_types_file=_CELL_TYPES_FILE, connections_file=_CONNECTIONS_FILE):
+@lru_cache(maxsize=len(CIRCUITS))
+def load_circuit(cell_types_file=_CELL_TYPES_FILE, connections_file=_CONNECTIONS_FILE, *, circuit="compass"):
     """Aggregate directed synapse counts with receivers as rows and senders as columns."""
-    type_index = {label: index for index, label in enumerate(CELL_TYPES)}
+    labels = CIRCUITS[circuit]
+    type_index = {label: index for index, label in enumerate(labels)}
     with _open_csv(cell_types_file) as file:
         cells = {}
         for row in csv.DictReader(file):
@@ -52,6 +59,8 @@ def load_circuit(cell_types_file=_CELL_TYPES_FILE, connections_file=_CONNECTIONS
     if not cells:
         raise ValueError("No neurons matched the configured FlyWire cell types.")
 
+    # Keep the compass neurons in their original order when adding populations.
+    cells = dict(sorted(cells.items(), key=lambda item: item[1] >= len(CELL_TYPES)))
     neuron_index = {root_id: index for index, root_id in enumerate(cells)}
     counts = np.zeros((len(cells), len(cells)), dtype=np.int64)
     with _open_csv(connections_file) as file:
@@ -65,12 +74,12 @@ def load_circuit(cell_types_file=_CELL_TYPES_FILE, connections_file=_CONNECTIONS
                 if receiver is not None:
                     counts[receiver, sender] += int(row[synapses])
     cell_types = np.array(list(cells.values()), dtype=np.intp)
-    return Connectome(tuple(map(int, cells)), cell_types, counts)
+    return Connectome(tuple(map(int, cells)), cell_types, counts, labels)
 
 
-def load_connectome(cell_types_file=_CELL_TYPES_FILE, connections_file=_CONNECTIONS_FILE):
-    circuit = load_circuit(cell_types_file, connections_file)
-    return circuit.neuron_ids, circuit.counts.copy()
+def load_connectome(cell_types_file=_CELL_TYPES_FILE, connections_file=_CONNECTIONS_FILE, *, circuit="compass"):
+    graph = load_circuit(cell_types_file, connections_file, circuit=circuit)
+    return graph.neuron_ids, graph.counts.copy()
 
 
 def __getattr__(name):
@@ -82,14 +91,24 @@ def __getattr__(name):
     return globals()[name]
 
 
-def recurrent_matrix(circuit, *, rewire_seed=None):
+def recurrent_matrix(circuit, *, rewire_seed=None, random_wiring=False):
     counts = np.where(circuit.counts >= 5, circuit.counts, 0)
     np.fill_diagonal(counts, 0)
     receiver, sender = np.nonzero(counts)
     if not len(receiver):
         raise ValueError("The selected FlyWire circuit has no edges after thresholding.")
     weights = np.log1p(counts[receiver, sender]).astype(np.float32)
-    if rewire_seed is not None:
+    if random_wiring:
+        if rewire_seed is None:
+            raise ValueError("A seed is required for random wiring.")
+        rng = np.random.default_rng(rewire_seed % 2**64)
+        size = len(circuit.neuron_ids)
+        # Sample distinct directed pairs from a list that excludes self-connections.
+        pairs = rng.choice(size * (size - 1), size=len(weights), replace=False)
+        receiver, sender = np.divmod(pairs, size - 1)
+        sender += sender >= receiver
+        weights = rng.permutation(weights)
+    elif rewire_seed is not None:
         rng = np.random.default_rng(rewire_seed % 2**64)
         edges = set(zip(receiver.tolist(), sender.tolist()))
         swaps = 0
@@ -122,6 +141,7 @@ class FlyPolicy:
     leak_logits: np.ndarray
     readout: np.ndarray
     visit_markers: bool = True
+    activity_labels: tuple[str, ...] = CELL_TYPES
 
     def leaks(self):
         return (1 / (1 + np.exp(-self.leak_logits)))[self.cell_types]
@@ -141,7 +161,7 @@ class FlyPolicy:
         state = np.zeros_like(self.bias)
         leaks = self.leaks()
         decisions = []
-        type_counts = np.bincount(self.cell_types, minlength=len(CELL_TYPES))
+        type_counts = np.bincount(self.cell_types, minlength=len(self.activity_labels))
 
         def choose(features, options, visits):
             nonlocal state
@@ -155,7 +175,7 @@ class FlyPolicy:
                 for valid, dest in options:
                     values[valid] = float(scores[valid])
                     markers[valid] = visits.get(dest, 0)
-                activity = np.bincount(self.cell_types, weights=np.abs(state), minlength=len(CELL_TYPES))
+                activity = np.bincount(self.cell_types, weights=np.abs(state), minlength=len(self.activity_labels))
                 decision = {
                     "action": action,
                     "values": values,
@@ -177,9 +197,10 @@ def initial_policy(circuit, recurrent, seed, *, visit_markers=True):
         recurrent, circuit.cell_types,
         rng.normal(0, 0.6, size=(count, FEATURE_COUNT - 1)).astype(np.float32),
         np.zeros(count, dtype=np.float32),
-        np.zeros(len(CELL_TYPES), dtype=np.float32),
+        np.zeros(len(circuit.labels), dtype=np.float32),
         rng.normal(0, 0.05, size=(ACTION_COUNT, count + 1)).astype(np.float32),
         visit_markers=visit_markers,
+        activity_labels=circuit.labels,
     )
 
 
@@ -190,6 +211,7 @@ def save_models(path, models):
         for algorithm, policy in models.items()
         for field in _MODEL_FIELDS
     }
+    arrays.update({f"{algorithm}_activity_labels": policy.activity_labels for algorithm, policy in models.items()})
     file = NamedTemporaryFile(dir=path.parent, delete=False)
     temporary = Path(file.name)
     try:
@@ -203,7 +225,11 @@ def save_models(path, models):
 @lru_cache(maxsize=len(ALGORITHMS))
 def web_policy(algorithm):
     with np.load(MODEL_FILE, allow_pickle=False) as archive:
-        return FlyPolicy(**{field: archive[f"{algorithm}_{field}"] for field in _MODEL_FIELDS})
+        labels = f"{algorithm}_activity_labels"
+        return FlyPolicy(
+            **{field: archive[f"{algorithm}_{field}"] for field in _MODEL_FIELDS},
+            activity_labels=tuple(archive[labels].tolist()) if labels in archive else CELL_TYPES,
+        )
 
 
 def run(maze, *, policy=None, utilities=False):
@@ -212,5 +238,5 @@ def run(maze, *, policy=None, utilities=False):
     choose, decisions = policy.controller(record=utilities)
     trace = rollout(LocalMaze(maze), choose, visit_aware=True)
     if utilities:
-        trace.update(decisions=decisions, activity_labels=CELL_TYPES)
+        trace.update(decisions=decisions, activity_labels=policy.activity_labels)
     return trace

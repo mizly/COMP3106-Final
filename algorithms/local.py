@@ -14,6 +14,7 @@ class LocalMaze:
         self.start = maze["start"]
         self.goal = maze["goal"]
         size = maze["size"]
+        self.size = size
         self.limit = 4 * sum(maze["open"])
         self.options = {}
         self.walls = {}

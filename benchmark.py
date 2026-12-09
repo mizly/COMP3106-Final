@@ -16,7 +16,7 @@ from time import perf_counter
 from algorithms import EXPLORATION_BASELINES, LEARNERS, fly
 from algorithms.local import LocalMaze
 from metrics import summarize, timed_simulation
-from simulation import LARGER_MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate
+from simulation import LARGER_MAZE_SIZES, MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate
 from training import train_evolution, train_fly_evolution, train_rl
 
 CONTROLS = ("bfs", "dfs", "marker_only")
@@ -34,7 +34,7 @@ LEARNING_RATES = {"monte_carlo": (0.001, 0.004), "q_learning": (0.0003, 0.001)}
 FINAL_EPSILONS = (0.05, 0.15)
 
 
-def maze_splits(seed, mazes_per_size=50):
+def maze_splits(seed, mazes_per_size=50, *, all_sizes=False):
     random = Random(seed)
     used_seeds = set()
     used_layouts = set()
@@ -45,7 +45,16 @@ def maze_splits(seed, mazes_per_size=50):
         (name, (mazes_per_size, (size,)))
         for size, name in SCALING_SPLITS.items()
     )
-    for name, (count, sizes) in chain(initial, extensions):
+    if all_sizes:
+        protocol = {
+            "training": (12 * len(MAZE_SIZES), MAZE_SIZES),
+            "validation": (4 * len(MAZE_SIZES), MAZE_SIZES),
+            **{f"test_{size}": (mazes_per_size, (size,)) for size in MAZE_SIZES},
+        }
+        sets = protocol.items()
+    else:
+        sets = chain(initial, extensions)
+    for name, (count, sizes) in sets:
         split = splits.setdefault(name, [])
         while len(split) < count:
             index = len(split)
@@ -81,7 +90,7 @@ def fit(algorithm, environments, validation, seed, budget, interval, settings):
     return select_checkpoint(algorithm, checkpoints, validation, seed)
 
 
-def select_checkpoint(algorithm, checkpoints, validation, seed):
+def select_checkpoint(algorithm, checkpoints, validation, seed, *, require_trained=False):
     curve = []
     best = None
     train_s = 0.0
@@ -99,8 +108,12 @@ def select_checkpoint(algorithm, checkpoints, validation, seed):
             "moves": mean(len(trace["steps"]) - 1 for trace in traces),
         }
         curve.append(point)
+        if require_trained and transitions == 0:
+            continue
         if best is None or validation_rank(point) > validation_rank(best):
             best = {**point, "weights": deepcopy(weights)}
+    if best is None:
+        raise ValueError("No trained checkpoint was available within the move budget.")
     return {
         "seed": seed, "train_s": train_s, "training_transitions": curve[-1]["transitions"],
         "checkpoint": best, "curve": curve,
@@ -156,16 +169,25 @@ def init_fly_worker(circuit, recurrent, environments, splits, labels, args):
 def fit_fly_pair(seeds):
     seed, rewire_seed = seeds
     circuit, recurrent, environments, splits, labels, args = _fly_worker_context
-    matrices = {"fly": recurrent, "fly_rewired": fly.recurrent_matrix(circuit, rewire_seed=rewire_seed)}
+    if args.random_wiring_only:
+        matrices = {"fly_random": fly.recurrent_matrix(circuit, rewire_seed=rewire_seed, random_wiring=True)}
+    else:
+        matrices = {"fly": recurrent, "fly_rewired": fly.recurrent_matrix(circuit, rewire_seed=rewire_seed)}
     pair = {}
     for name, (algorithm, visit_markers) in labels.items():
-        policy = fly.initial_policy(circuit, matrices[algorithm], seed, visit_markers=visit_markers)
-        training = train_fly_evolution(policy, environments, seed, args.budget, args.interval)
+        matrix_name = name if name == "fly_random" else algorithm
+        policy = fly.initial_policy(circuit, matrices[matrix_name], seed, visit_markers=visit_markers)
+        training = train_fly_evolution(
+            policy, environments, seed, args.budget, args.interval, balance_sizes=args.all_sizes,
+        )
         run = select_checkpoint(
             algorithm, chain(((0, policy),), training), splits["validation"], seed,
+            require_trained=args.all_sizes,
         )
         if algorithm == "fly_rewired":
             run["rewire_seed"] = rewire_seed
+        if name == "fly_random":
+            run["random_wiring_seed"] = rewire_seed
         for split in splits:
             if not split.startswith("test_"):
                 continue
@@ -185,12 +207,15 @@ def collect_fly_pairs(pairs, labels, steps):
 
 
 def fit_fly(environments, splits, args):
-    circuit = fly.load_circuit()
+    circuit = fly.load_circuit(circuit=args.circuit)
     recurrent = fly.recurrent_matrix(circuit)
     labels = {"fly": ("fly", True), "fly_rewired": ("fly_rewired", True)}
-    if not args.scaling_only:
+    if args.random_wiring_only:
+        labels = {"fly_random": ("fly", True)}
+    elif not args.scaling_only:
         labels.update(fly_no_markers=("fly", False), fly_rewired_no_markers=("fly_rewired", False))
-    rewiring = Random(f"FlyWire rewiring {args.maze_seed}")
+    seed_namespace = "FlyWire random wiring" if args.random_wiring_only else "FlyWire rewiring"
+    rewiring = Random(f"{seed_namespace} {args.maze_seed}")
     seeds = [(seed, rewiring.getrandbits(32)) for seed in args.training_seeds]
     worker_context = circuit, recurrent, environments, splits, labels, args
     progress_steps = 1 if len(seeds) < 20 else 10
@@ -206,10 +231,10 @@ def fit_fly(environments, splits, args):
     models = {}
     methods = {}
     for name, runs in results.items():
-        algorithm, visit_markers = labels[name]
+        _, visit_markers = labels[name]
         selected = max(runs, key=lambda run: validation_rank(run["checkpoint"]))
         if visit_markers:
-            models[algorithm] = selected["checkpoint"]["weights"]
+            models[name] = selected["checkpoint"]["weights"]
         for run in runs:
             run["checkpoint"].pop("weights")
         methods[name] = {
@@ -226,11 +251,12 @@ def fit_fly(environments, splits, args):
         }
     details = {
         "neurons": [
-            {"root_id": root_id, "cell_type": fly.CELL_TYPES[cell_type]}
+            {"root_id": root_id, "cell_type": circuit.labels[cell_type]}
             for root_id, cell_type in zip(circuit.neuron_ids, circuit.cell_types)
         ],
         "edges": int((recurrent != 0).sum()),
         "mutation_sd": 0.05,
+        "circuit": args.circuit,
     }
     return models, methods, details
 
@@ -251,14 +277,16 @@ def summarize_differences(rows):
     }
 
 
-def compare_fly_topologies(methods):
+def compare_fly_topologies(methods, *, original_name="fly", control_name="fly_rewired"):
     """Pair by training seed and give the familiar and 21-by-21 suites equal pooled weight."""
-    original = methods["fly"]["runs"]
-    rewired = {run["seed"]: run for run in methods["fly_rewired"]["runs"]}
+    original = methods[original_name]["runs"]
+    rewired = {run["seed"]: run for run in methods[control_name]["runs"]}
     comparisons = {}
-    groups = {name: (name,) for name in TEST_SPLITS if name in original[0]}
+    groups = {name: (name,) for name in original[0] if name.startswith("test_")}
     if "test_id" in groups and "test_ood" in groups:
         groups["pooled"] = ("test_id", "test_ood")
+    elif "test_11" in groups:
+        groups["pooled"] = tuple(groups)
     for name, splits in groups.items():
         differences = [
             {
@@ -294,10 +322,11 @@ def compare_scaling(comparisons):
 
 
 def run(args):
-    splits = maze_splits(args.maze_seed, args.mazes_per_size)
-    test_splits = TEST_SPLITS
-    if args.min_test_size is not None:
-        test_splits = tuple(name for size, name in SCALING_SPLITS.items() if size >= args.min_test_size)
+    splits = maze_splits(args.maze_seed, args.mazes_per_size, all_sizes=args.all_sizes)
+    test_splits = tuple(name for name in splits if name.startswith("test_"))
+    if args.min_test_size is not None or args.max_test_size is not None:
+        test_splits = tuple(name for size, name in SCALING_SPLITS.items()
+                            if (args.min_test_size or 21) <= size <= (args.max_test_size or 101))
         splits = {name: rows for name, rows in splits.items() if name in ("training", "validation", *test_splits)}
     environments = [LocalMaze(maze) for _, maze in splits["training"]]
     report = {
@@ -309,15 +338,19 @@ def run(args):
         "transition_budget": args.budget,
         "checkpoint_interval": args.interval,
         "workers": args.workers,
+        "training_protocol": "one maze per size in every evolutionary generation" if args.all_sizes else "legacy",
         "mazes_per_larger_size": args.mazes_per_size,
         "goal_sampling": "uniform over open cells other than the start",
-        "validation_selection": "highest completion rate, then fewest mean moves",
+        "validation_selection": (
+            "highest completion rate, then fewest mean moves, among trained checkpoints"
+            if args.all_sizes else "highest completion rate, then fewest mean moves"
+        ),
         "splits": {name: [settings for settings, _ in split] for name, split in splits.items()},
         "methods": {},
     }
     models = {}
     methods = report["methods"]
-    for algorithm in () if args.fly_only else CONTROLS:
+    for algorithm in () if args.fly_only or args.random_wiring_only else CONTROLS:
         methods[algorithm] = {name: evaluate(algorithm, splits[name]) for name in test_splits}
 
     for algorithm in () if args.fly_only or args.scaling_only else LEARNERS:
@@ -362,8 +395,10 @@ def run(args):
         evaluate_exploration(methods, {name: splits[name] for name in TEST_SPLITS})
     fly_models, fly_methods, report["connectome"] = fit_fly(environments, splits, args)
     methods.update(fly_methods)
-    report["fly_topology_comparison"] = compare_fly_topologies(fly_methods)
-    report["fly_scaling"] = compare_scaling(report["fly_topology_comparison"])
+    if not args.random_wiring_only:
+        report["fly_topology_comparison"] = compare_fly_topologies(fly_methods)
+        if not args.all_sizes and sum(name in report["fly_topology_comparison"] for name in SCALING_SPLITS.values() if name != "test_ood") >= 2:
+            report["fly_scaling"] = compare_scaling(report["fly_topology_comparison"])
     write_json(args.output, report)
     if args.web_models:
         write_json(args.web_models, models)
@@ -384,6 +419,13 @@ if __name__ == "__main__":
                         help="held-out mazes per larger size, at least 50")
     parser.add_argument("--min-test-size", type=int, choices=LARGER_MAZE_SIZES[:-1],
                         help="with --scaling-only, evaluate only sizes at or above this size")
+    parser.add_argument("--max-test-size", type=int, choices=LARGER_MAZE_SIZES,
+                        help="with --scaling-only, evaluate only sizes at or below this size")
+    parser.add_argument("--circuit", choices=fly.CIRCUITS, default="steering")
+    parser.add_argument("--all-sizes", action="store_true",
+                        help="train and validate on every size, with one test set per size")
+    parser.add_argument("--random-wiring-only", action="store_true",
+                        help="train only the fixed-edge-count random control for the all-size experiment")
     parser.add_argument("--output", type=Path, default=Path("benchmark-results.json"))
     parser.add_argument("--web-models", type=Path)
     parser.add_argument("--fly-models", type=Path, help="export the selected FlyWire policies as an NPZ archive")
@@ -396,8 +438,14 @@ if __name__ == "__main__":
         parser.error("--budget and --interval must be positive")
     if args.mazes_per_size < 50:
         parser.error("--mazes-per-size must be at least 50")
-    if args.min_test_size is not None and not args.scaling_only:
-        parser.error("--min-test-size requires --scaling-only")
+    if (args.min_test_size is not None or args.max_test_size is not None) and not args.scaling_only:
+        parser.error("test size filters require --scaling-only")
+    if args.min_test_size is not None and args.max_test_size is not None and args.min_test_size > args.max_test_size:
+        parser.error("--min-test-size must be at most --max-test-size")
+    if args.all_sizes and (not args.scaling_only or args.min_test_size is not None or args.max_test_size is not None):
+        parser.error("--all-sizes requires --scaling-only without test-size limits")
+    if args.random_wiring_only and (not args.all_sizes or args.fly_models):
+        parser.error("--random-wiring-only requires --all-sizes and cannot export app checkpoints")
     if args.workers < 1 or (args.seed_count is not None and args.seed_count < 1):
         parser.error("--workers and --seed-count must be positive")
     if args.training_seeds is None:

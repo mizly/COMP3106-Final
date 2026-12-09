@@ -58,7 +58,7 @@ def train_evolution(environments, seed, budget, interval, mutation_sd=0.05):
     yield from evolve(environments, seed, budget, interval, initial, mutate, controller)
 
 
-def train_fly_evolution(policy, environments, seed, budget, interval, mutation_sd=0.05):
+def train_fly_evolution(policy, environments, seed, budget, interval, mutation_sd=0.05, *, balance_sizes=False):
     rng = np.random.default_rng(seed % 2**64)
 
     def mutate(readout, _):
@@ -67,21 +67,28 @@ def train_fly_evolution(policy, environments, seed, budget, interval, mutation_s
     for transitions, readout in evolve(
         environments, seed, budget, interval, policy.readout, mutate,
         lambda readout: policy.with_readout(readout).controller()[0],
-        keep_initial=True, visit_aware=True,
+        keep_initial=True, visit_aware=True, balance_sizes=balance_sizes,
     ):
         yield transitions, policy.with_readout(readout)
 
 
 def evolve(environments, seed, budget, interval, initial, mutate, controller, *,
-           keep_initial=False, visit_aware=False):
+           keep_initial=False, visit_aware=False, balance_sizes=False):
     random = Random(seed)
     best = initial
     candidates = [best] if keep_initial else []
     candidates += [mutate(best, random) for _ in range(16 - len(candidates))]
     transitions = 0
     checkpoint = interval
+    by_size = {}
+    if balance_sizes:
+        for environment in environments:
+            by_size.setdefault(environment.size, []).append(environment)
     while transitions < budget:
-        batch = random.sample(environments, min(8, len(environments)))
+        if balance_sizes:
+            batch = [random.choice(group) for group in by_size.values()]
+        else:
+            batch = random.sample(environments, min(8, len(environments)))
         ranked = []
         for weights in candidates:
             total_reward = 0.0

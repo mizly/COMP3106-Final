@@ -1,12 +1,37 @@
 import unittest
+from unittest.mock import patch
 
 from algorithms.local import FEATURE_COUNT, LocalMaze
 from app import app
-from benchmark import SCALING_SPLITS, maze_splits
+from benchmark import SCALING_SPLITS, maze_splits, select_checkpoint
 from simulation import LARGER_MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze
 
 
 class HiddenExitTest(unittest.TestCase):
+    def test_joint_training_keeps_initial_score_without_selecting_it(self):
+        with patch("benchmark.simulate", side_effect=[
+            {"path": [0, 1], "steps": [0, 1]},
+            {"path": [0, 2, 1], "steps": [0, 2, 1]},
+        ]):
+            run = select_checkpoint(
+                "fly", iter([(0, "initial"), (10, "trained")]), [({}, {})], 0, require_trained=True,
+            )
+        self.assertEqual(run["checkpoint"]["weights"], "trained")
+        self.assertEqual([point["transitions"] for point in run["curve"]], [0, 10])
+
+    def test_all_sizes_protocol_balances_each_split(self):
+        splits = maze_splits(73109, all_sizes=True)
+        sizes = TRAINING_MAZE_SIZES + LARGER_MAZE_SIZES
+        self.assertNotIn("test_ood", splits)
+        self.assertNotIn("test_id", splits)
+        for name, count in (("training", 12), ("validation", 4)):
+            for size in sizes:
+                matched = [row for row, _ in splits[name] if row["size"] == size]
+                self.assertEqual(len(matched), count)
+                self.assertEqual(sum(row["loops"] for row in matched), count // 2)
+        for size in sizes:
+            self.assertEqual(len(splits[f"test_{size}"]), 50)
+
     def test_larger_boards_are_available_through_the_api(self):
         with app.test_client() as client:
             for size in LARGER_MAZE_SIZES:

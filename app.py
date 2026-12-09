@@ -30,11 +30,12 @@ def run_simulation(settings):
 
 @app.get("/")
 def index():
+    cell_types = fly.web_policy("fly").activity_labels if fly.MODEL_FILE.is_file() else fly.CELL_TYPES
     return render_template(
         "index.html",
         initial=run_simulation(DEFAULT_SETTINGS),
         algorithms=ALGORITHMS,
-        cell_types=fly.CELL_TYPES,
+        cell_types=cell_types,
         sizes=MAZE_SIZES,
         max_seed=MAX_SEED,
     )
