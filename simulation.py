@@ -90,4 +90,4 @@ def simulate(maze, algorithm, *, seed=0, weights=None, utilities=False):
             lambda features, options, visits: random.choice(least_visited(options, visits)),
             visit_aware=True,
         )
-    return STRATEGIES.get(algorithm, STRATEGIES["bfs"]).run(maze)
+    return STRATEGIES[algorithm].run(maze)

@@ -46,38 +46,24 @@ def train_rl(algorithm, environments, seed, budget, interval, rate, final_epsilo
             cell, features = next_cell, next_features
 
 
-def train_evolution(environments, seed, budget, interval, mutation_sd=0.05):
-    def mutate(weights, random):
-        return [[weight + random.gauss(0, mutation_sd) for weight in row] for row in weights]
-
-    initial = [[0.0] * FEATURE_COUNT for _ in range(ACTION_COUNT)]
-
-    def controller(weights):
-        return lambda features, options: linear_choice(weights, features, options)
-
-    yield from evolve(environments, seed, budget, interval, initial, mutate, controller)
-
-
 def train_fly_evolution(policy, environments, seed, budget, interval, mutation_sd=0.05, *, balance_sizes=False):
     rng = np.random.default_rng(seed % 2**64)
 
-    def mutate(readout, _):
+    def mutate(readout):
         return readout + rng.normal(0, mutation_sd, readout.shape).astype(np.float32)
 
     for transitions, readout in evolve(
         environments, seed, budget, interval, policy.readout, mutate,
         lambda readout: policy.with_readout(readout).controller()[0],
-        keep_initial=True, visit_aware=True, balance_sizes=balance_sizes,
+        balance_sizes=balance_sizes,
     ):
         yield transitions, policy.with_readout(readout)
 
 
-def evolve(environments, seed, budget, interval, initial, mutate, controller, *,
-           keep_initial=False, visit_aware=False, balance_sizes=False):
+def evolve(environments, seed, budget, interval, initial, mutate, controller, *, balance_sizes=False):
     random = Random(seed)
     best = initial
-    candidates = [best] if keep_initial else []
-    candidates += [mutate(best, random) for _ in range(16 - len(candidates))]
+    candidates = [best, *(mutate(best) for _ in range(15))]
     transitions = 0
     checkpoint = interval
     by_size = {}
@@ -100,7 +86,7 @@ def evolve(environments, seed, budget, interval, initial, mutate, controller, *,
                     environment,
                     controller(weights),
                     move_budget=budget - transitions,
-                    visit_aware=visit_aware,
+                    visit_aware=True,
                 )
                 steps = trace["steps"]
                 transitions += len(steps) - 1
@@ -118,4 +104,4 @@ def evolve(environments, seed, budget, interval, initial, mutate, controller, *,
         if transitions >= checkpoint or transitions == budget:
             yield transitions, best
             checkpoint = (transitions // interval + 1) * interval
-        candidates = [best, *(mutate(random.choice(parents), random) for _ in range(15))]
+        candidates = [best, *(mutate(random.choice(parents)) for _ in range(15))]

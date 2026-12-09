@@ -1,13 +1,25 @@
 import unittest
 from unittest.mock import patch
 
+from algorithms import ALGORITHMS
 from algorithms.local import FEATURE_COUNT, LocalMaze
 from app import app
 from benchmark import SCALING_SPLITS, maze_splits, select_checkpoint
+from metrics import timed_simulation
 from simulation import LARGER_MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze
 
 
 class HiddenExitTest(unittest.TestCase):
+    def test_simulator_offers_six_agents(self):
+        expected = {"dfs_walk", "q_learning", "q_learning_explore", "monte_carlo", "fly", "fly_rewired"}
+        self.assertEqual(set(ALGORITHMS), expected)
+        with app.test_client() as client:
+            for algorithm in expected:
+                with self.subTest(algorithm=algorithm):
+                    response = client.get(f"/api/simulation?size=11&algorithm={algorithm}")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.get_json()["settings"]["algorithm"], algorithm)
+
     def test_joint_training_keeps_initial_score_without_selecting_it(self):
         with patch("benchmark.simulate", side_effect=[
             {"path": [0, 1], "steps": [0, 1]},
@@ -36,11 +48,21 @@ class HiddenExitTest(unittest.TestCase):
         with app.test_client() as client:
             for size in LARGER_MAZE_SIZES:
                 with self.subTest(size=size):
-                    response = client.get(f"/api/simulation?size={size}&algorithm=bfs")
+                    response = client.get(f"/api/simulation?size={size}&algorithm=dfs_walk")
                     self.assertEqual(response.status_code, 200)
                     result = response.get_json()
                     self.assertEqual(len(result["maze"]["open"]), size * size)
                     self.assertTrue(result["metrics"]["success"])
+
+    def test_dfs_walker_counts_backtracking_in_efficiency(self):
+        maze = {"size": 5, "open": [i in {6, 7, 8, 11} for i in range(25)], "start": 6, "goal": 11}
+        trace, metrics = timed_simulation(maze, "dfs_walk")
+        self.assertEqual(trace["steps"], [6, 7, 8, 7, 6, 11])
+        self.assertTrue(metrics["success"])
+        self.assertEqual(metrics["moves"], 5)
+        self.assertEqual(metrics["shortest_moves"], 1)
+        self.assertEqual(metrics["efficiency"], 0.2)
+        self.assertEqual(metrics["revisit_rate"], 0.4)
 
     def test_larger_layouts_are_separate_from_training_and_validation(self):
         splits = maze_splits(73107, mazes_per_size=250)

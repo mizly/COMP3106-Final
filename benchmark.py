@@ -17,9 +17,9 @@ from algorithms import EXPLORATION_BASELINES, LEARNERS, fly
 from algorithms.local import LocalMaze
 from metrics import summarize, timed_simulation
 from simulation import LARGER_MAZE_SIZES, MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate
-from training import train_evolution, train_fly_evolution, train_rl
+from training import train_fly_evolution, train_rl
 
-CONTROLS = ("bfs", "dfs", "marker_only")
+CONTROLS = ("dfs_walk", "marker_only")
 SCALING_SPLITS = {
     size: ("test_ood" if size == 21 else f"test_{size}") for size in LARGER_MAZE_SIZES
 }
@@ -82,11 +82,7 @@ def evaluate(algorithm, mazes, weights=None):
 
 
 def fit(algorithm, environments, validation, seed, budget, interval, settings):
-    if algorithm == "evolved_linear":
-        checkpoints = train_evolution(environments, seed, budget, interval, **settings)
-    else:
-        checkpoints = train_rl(algorithm, environments, seed, budget, interval, **settings)
-
+    checkpoints = train_rl(algorithm, environments, seed, budget, interval, **settings)
     return select_checkpoint(algorithm, checkpoints, validation, seed)
 
 
@@ -354,7 +350,7 @@ def run(args):
         methods[algorithm] = {name: evaluate(algorithm, splits[name]) for name in test_splits}
 
     for algorithm in () if args.fly_only or args.scaling_only else LEARNERS:
-        settings_grid = [{"mutation_sd": 0.05}] if algorithm == "evolved_linear" else [
+        settings_grid = [
             {"rate": rate, "final_epsilon": epsilon}
             for rate, epsilon in product(LEARNING_RATES[algorithm], FINAL_EPSILONS)
         ]

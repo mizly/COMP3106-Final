@@ -14,7 +14,6 @@ const metricsFields = {
   shortest: document.getElementById("shortest-moves"),
   efficiency: document.getElementById("efficiency"),
   stretch: document.getElementById("path-stretch"),
-  expansions: document.getElementById("expansions"),
   time: document.getElementById("compute-time"),
 };
 const actionScores = document.getElementById("action-scores");
@@ -34,7 +33,7 @@ let cells = [];
 
 function frameCount() {
   const { trace } = result;
-  return trace.steps.length + (trace.trajectory ? 0 : trace.path.length);
+  return trace.steps.length;
 }
 
 function renderBoard() {
@@ -58,8 +57,7 @@ function renderPlayback() {
   const atEnd = cursor === frameCount();
   const playing = timer !== null;
   const complete = !pending && !failed && atEnd;
-  const pathFrames = trace.trajectory ? (complete ? trace.path.length : 0) : cursor - trace.steps.length;
-  const path = new Set(trace.path.slice(0, Math.max(0, pathFrames)));
+  const path = new Set(complete ? trace.path : []);
 
   cells.forEach((cell, index) => {
     let state = maze.open[index] ? "passage" : "wall";
@@ -72,14 +70,14 @@ function renderPlayback() {
   });
 
   let statusLabel = "Ready";
-  let buttonLabel = trace.trajectory ? "Run policy" : "Run search";
+  let buttonLabel = "Run agent";
   if (pending) {
     statusLabel = "Loading simulation…";
   } else if (failed) {
     statusLabel = "Could not load simulation";
     buttonLabel = "Retry";
   } else if (complete) {
-    statusLabel = metrics.success ? "Path found" : (trace.trajectory ? "Goal not reached" : "No path found");
+    statusLabel = metrics.success ? "Exit reached" : "Exit not reached";
     buttonLabel = "Replay";
   } else if (playing) {
     statusLabel = "Running";
@@ -94,11 +92,10 @@ function renderPlayback() {
   playLabel.textContent = buttonLabel;
   playIcon.className = playing ? "pause-icon" : "play-icon";
   exploredCount.textContent = explored.size;
-  metricsFields.moves.textContent = trace.trajectory ? Math.max(0, cursor - 1) : (complete ? metrics.moves : "—");
+  metricsFields.moves.textContent = Math.max(0, cursor - 1);
   metricsFields.shortest.textContent = complete ? (metrics.shortest_moves ?? "—") : "—";
   metricsFields.efficiency.textContent = complete ? metrics.efficiency.toFixed(3) : "—";
   metricsFields.stretch.textContent = complete && metrics.path_stretch !== null ? `${metrics.path_stretch.toFixed(2)}×` : "—";
-  metricsFields.expansions.textContent = complete ? (metrics.search_expansions ?? "—") : "—";
   metricsFields.time.textContent = complete ? `${metrics.test_ms.toFixed(2)} ms` : "—";
 
   actionScores.hidden = !trace.decisions || Boolean(pending) || failed;

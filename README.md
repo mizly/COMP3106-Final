@@ -1,11 +1,16 @@
 # FlyMaze
 
-FlyMaze generates 2D mazes and compares search strategies with learned policies.
+FlyMaze generates 2D mazes and compares walking agents with learned policies.
 The browser renders the maze and replays the steps returned by Flask. The
 seeded exit is sampled from all open squares except the start. Learned policies
 see adjacent walls, their previous move and neighboring visit counts. They
-discover the exit by stepping onto it. BFS and DFS are full-map references.
+discover the exit by stepping onto it. The DFS walker builds its search tree
+from adjacent open squares as it moves and physically backtracks along tree
+edges. Route efficiency divides the shortest possible route by all moves taken,
+including backtracks, and scores an unsuccessful run as zero.
 The size picker supports 11×11 and 15×15, plus 21×21 through 101×101 in steps of 10.
+The simulator offers DFS walker, Q-learning, Q-learning + explore, Monte Carlo,
+Fly, and Rewired fly.
 
 ## Run locally
 
@@ -43,7 +48,7 @@ For example, request `/api/simulation?size=21&seed=3106&loops=true&algorithm=fly
 
 ## Train and benchmark
 
-To reproduce the original compass benchmark, run:
+To reproduce the early hidden-exit benchmark with the 151-neuron circuit, run:
 
 ```powershell
 $env:OPENBLAS_NUM_THREADS = "1"
@@ -68,7 +73,7 @@ $env:OPENBLAS_NUM_THREADS = "1"
 
 This run trains six matched pairs of marker-guided fly policies and reuses
 those checkpoints on 2,250 held-out mazes across the nine larger sizes, with
-250 per size. It also evaluates BFS, DFS and the scent-only control.
+250 per size. It also evaluates the DFS walker and the scent-only control.
 Add `--min-test-size 61` to reproduce the follow-up on the five newest sizes
 and measure the change in the per-seed efficiency gap from 61×61 to 101×101.
 
@@ -120,26 +125,3 @@ This control samples directed pairs without replacement, excludes
 self-connections and shuffles the original weight values before the same
 normalization. Each graph has 260 neurons and 4,976 connections, with degrees
 free to vary.
-
-### Test the heading circuit during landmark blackout
-
-The compass assay uses the EPG and PEN1 populations from the 260-neuron
-FlyWire extraction. Angular coordinates and PEN1 sides are matched by root ID
-to the [Immortal Fruit Fly geometry table](https://www.immortalfly.app/docs/circuit/).
-The benchmark compares the original feedback pathway with rewirings that
-preserve its degrees within each side and keep every PEN1 neuron's output
-weights. The separate homing task measures which branch the agent takes when
-given a familiar origin to return to in a 2D maze.
-
-```powershell
-$env:OPENBLAS_NUM_THREADS = "1"
-.\.venv\Scripts\python.exe benchmark_compass.py
-.\.venv\Scripts\python.exe benchmark_homing.py --seed 920377 --output reports/compass-homing-unstabilized-heldout.json
-.\.venv\Scripts\python.exe benchmark_homing.py --seed 920377 --stabilize --output reports/compass-homing-stabilized-heldout.json
-.\.venv\Scripts\python.exe benchmark_homing.py --seed 920377 --stabilize --uniform-turn-response --output reports/compass-homing-uniform.json
-.\.venv\Scripts\python.exe benchmark_homing.py --seed 715869 --stabilize --uniform-turn-response --output reports/compass-homing-replication.json
-```
-
-These assays use fixed population readouts and require no policy training.
-The maze agent receives local openings and self-motion signals. The evaluator
-uses the layout to score its first move onto a shortcut back to the origin.

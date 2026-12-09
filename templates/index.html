@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Generate a maze and replay search algorithms or a fly simulation.">
+    <meta name="description" content="Generate a maze and compare how agents walk to a hidden exit.">
     <title>FlyMaze</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <script src="{{ url_for('static', filename='maze-lab.js') }}" defer></script>
@@ -27,9 +27,9 @@
           </ul>
         </section>
 
-        <section class="panel control-panel" aria-labelledby="search-heading">
+        <section class="panel control-panel" aria-labelledby="agent-heading">
           <div class="panel-heading">
-            <h2 id="search-heading">Search</h2>
+            <h2 id="agent-heading">Agent</h2>
             <p class="status" id="status" role="status" data-complete="false">Ready</p>
           </div>
           <fieldset class="algorithm-picker" id="algorithms" aria-describedby="algorithm-description">
@@ -44,7 +44,7 @@
           <p class="algorithm-description" id="algorithm-description">{{ algorithms[initial.settings.algorithm][1] }}</p>
           <div class="playback">
             <button type="button" class="button primary" id="play">
-              <span class="play-icon" aria-hidden="true"></span><span id="play-label">Run search</span>
+              <span class="play-icon" aria-hidden="true"></span><span id="play-label">Run agent</span>
             </button>
             <button type="button" class="button" id="step">Step</button>
             <button type="button" class="button" id="reset" disabled>Reset</button>
@@ -58,12 +58,11 @@
             </select>
           </div>
           <dl class="stats">
-            <div><dt>Cells explored</dt><dd id="explored">0</dd></div>
+            <div><dt>Unique squares visited</dt><dd id="explored">0</dd></div>
             <div><dt>Moves</dt><dd id="moves">—</dd></div>
             <div><dt>Shortest route</dt><dd id="shortest-moves">—</dd></div>
             <div><dt>Efficiency</dt><dd id="efficiency">—</dd></div>
             <div><dt>Path stretch</dt><dd id="path-stretch">—</dd></div>
-            <div><dt>Search expansions</dt><dd id="expansions">—</dd></div>
             <div><dt>Compute time</dt><dd id="compute-time">—</dd></div>
           </dl>
           <div class="action-scores" id="action-scores" hidden>

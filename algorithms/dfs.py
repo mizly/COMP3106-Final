@@ -1,22 +1,24 @@
-from ._shared import build_trace, neighbors
+from .local import LocalMaze
 
-LABEL = "DFS"
-DESCRIPTION = "Depth-first search follows one branch before backtracking."
+LABEL = "DFS walker"
+DESCRIPTION = "Walks to unvisited neighbors and physically backtracks when a branch ends."
 
 
 def run(maze):
-    goal = maze["goal"]
-    frontier = [(maze["start"], None)]
-    parents = {}
-    while frontier:
-        cell, parent = frontier.pop()
-        if cell in parents:
-            continue
-        parents[cell] = parent
-        if cell == goal:
+    environment = LocalMaze(maze)
+    cell = environment.start
+    branch = [cell]
+    visited = {cell}
+    steps = [cell]
+    while cell != environment.goal and len(steps) <= environment.limit:
+        neighbor = next((n for _, n in environment.options[cell] if n not in visited), None)
+        if neighbor is not None:
+            branch.append(neighbor)
+            visited.add(neighbor)
+        elif len(branch) > 1:
+            branch.pop()
+        else:
             break
-        frontier.extend(
-            (neighbor, cell) for neighbor in reversed(neighbors(maze, cell)) if neighbor not in parents
-        )
-
-    return build_trace(goal, parents, list(parents))
+        cell = branch[-1]
+        steps.append(cell)
+    return {"steps": steps, "path": steps if cell == environment.goal else [], "trajectory": True}

@@ -7,7 +7,7 @@ from simulation import ALGORITHMS, LEARNERS, MAZE_SIZES, generate_maze, web_mode
 app = Flask(__name__)
 
 MAX_SEED = 2**32 - 1
-DEFAULT_SETTINGS = {"size": 21, "seed": 3106, "loops": True, "algorithm": "bfs"}
+DEFAULT_SETTINGS = {"size": 21, "seed": 3106, "loops": True, "algorithm": "dfs_walk"}
 
 
 def run_simulation(settings):
