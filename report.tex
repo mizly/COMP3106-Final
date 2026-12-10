@@ -26,8 +26,8 @@
 Inspired by social media posts of using a fly's brain to accomplish various tasks (gambling, scrolling Instagram, or learning calculus), we wanted to experiment and learn about this ourselves. 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.90\linewidth]{reports/blackjack.png}
-\caption[Playing blackjack with the fly's brain]{Playing blackjack with the fly's brain in \emph{Fly Jack} \cite{flyjack,flyjack-post}.}
+\includegraphics[width=0.60\linewidth]{reports/blackjack.png}
+\caption[Playing blackjack with the fly's brain]{Playing blackjack with a fly brain simulation \cite{flyjack-post}.}
 \label{fig:blackjack}
 \end{figure}
 
@@ -37,7 +37,7 @@ An agent searching for a hidden exit must choose where to explore before it know
 
 FlyWire provides a directed connectivity map of an adult fruit fly brain \cite{dorkenwald,data}. We use cell annotations to select populations from the central complex involved in heading and steering \cite{annotations,turnerevans,pires}. Their connections define the recurrent layer of a controller. A fixed projection supplies the maze observations, and a trained linear readout scores the moves. This setup makes the wiring manipulable while keeping the training algorithm and interface to the maze fixed.
 
-Visit markers give the controller information about nearby squares it has already entered. We vary whether the movement rule gives priority to the least-visited destinations, compare against the same rule with randomized ties, and include a physical depth-first walker. The sequence of experiments tests the observation design, transfer to larger layouts, and the topology hypothesis under joint-size training.
+Visit markers give the controller information about nearby squares it has already entered. We vary whether the movement rule gives priority to the least-visited destinations, compare against a scent-only baseline that chooses uniformly among the least-visited neighbors, and include a physical depth-first walker. The sequence of experiments tests the observation design, transfer to larger layouts, and the topology hypothesis under joint-size training.
 
 \section{Maze and agents}
 \subsection{Environment and observations}
@@ -47,24 +47,46 @@ Moves go up, right, down, or left into an open cell and have unit cost. An episo
 
 The training reward is shared by all hidden-exit learners. For a move from $s$ to $s'$, the reward is represented as:
 \begin{equation}
-  R(s,a,s') = 21[s' = g]
-  - \frac{0.25 + 0.101[s' \in V_t]}{T},
+  R(s,a,s') = 2\,\mathbf{1}\{s' = g\}
+  - \frac{0.25 + 0.10\,\mathbf{1}\{s' \in V_t\}}{T},
 \end{equation}
-where $g$ is the exit and $V_t$ is the set of cells already visited in the episode. The reward function penalizes prioritizes minimizing the number of steps the agent is taking, and reducing the number of revisits (given that $s'$ is in $V_t$). This portion of the function is also divided by $T$ to ensure the values remain consistent for different maze sizes (as otherwise the cells explored would grow with the size of the maze). The reward for reaching the goal $g$ is much greater than if the agent simply expended all their moves, leading to the agents training to prioritize this reward.
+where $g$ is the exit and $V_t$ is the set of cells visited before the move. Each step incurs a penalty of $0.25/T$, with an additional $0.10/T$ for revisiting a cell. Dividing by $T$ caps the total step and revisit penalty at $0.35$ for any maze size, while reaching the exit earns $2$.
 
 \subsection{Visit markers and walking baselines}
-The agent increments the visit count at the start and on every arrival. When the marker preference is enabled, the controller will pick the best legal move to a neighbour with the lowest visit count. When the preference is disabled, it instead scores all the moves equally, and selects best overall move (disregarding previous visits). Ties, in this case, are broken by randomly selecting one of the best legal moves.
+The agent increments the visit count at the start and on every arrival. With marker preference enabled, the fly policy chooses the highest-scoring legal move among those leading to the least-visited neighbors. With marker preference disabled, it chooses the highest-scoring move among all legal moves. In both cases, equal scores are resolved by taking the first move in the fixed move order. The scent-only baseline chooses uniformly at random among legal moves leading to the least-visited neighbors.
 
 The DFS walker keeps a visited set and a stack for its active branch. It inspects neighboring openings in the fixed move order and walks to the first unvisited neighbor. If all neighbours have been visited, it takes one physical step back to its parent. This process traverses each search-tree edge at most twice, so it reaches any exit in a connected maze within the shared move limit. It gives a systematic local-exploration baseline with explicit memory.
 
 \subsection{Linear reinforcement learning}
-Monte Carlo control and Q-learning estimate one action value per direction from the same local observations. For state $s$, let $\mathbf{x}(s) = [1;\, o(s)]$ and $Q_w(s,a) = w_a^\top \mathbf{x}(s)$. For the action taken, both update the corresponding weights by
-\begin{equation}
-  w_a \leftarrow w_a + \alpha \Bigl[ R(s,a,s') + \gamma \max_{a'} Q_w(s',a') - Q_w(s,a) \Bigr] \, \mathbf{x}(s)
-\end{equation}
-Monte Carlo uses the remaining undiscounted return from each visit in a completed episode. Q-learning adds $r_t$ to the largest next-state value among legal actions, with zero future value on termination.
+Monte Carlo control and Q-learning estimate one action value per direction from the same local observations. Let $\mathbf{x}(s) = [1;\, o(s)]$ be the observation vector with an intercept, $Q_w(s,a) = w_a^\top \mathbf{x}(s)$ the linear action value, and $\mathcal{A}(s)$ the legal actions. Write $r_t=R(s_t,a_t,s_{t+1})$ and let $\alpha$ denote the learning rate. Both learners use $\gamma=1$.
 
-Both begin with zero weights. The probability of making a random legal move decays linearly from one to a value selected on validation layouts. Evaluation is greedy. A separate Q-learning + explore variant uses the selected Q-learning weights and prefers the least-used actions from the current square, using the action values to break ties. This variant tests an explicit exploration rule without another round of training.
+\paragraph{Q-learning.}
+After each transition, Q-learning updates the weights of the action taken using the best legal next-action value. On reaching the exit or the episode move limit, the continuation value is zero.
+\begin{align}
+  y_t &= r_t + \begin{cases}
+    0, & \text{if the transition ends the episode},\\
+    \gamma\max_{a'\in\mathcal{A}(s_{t+1})}Q_w(s_{t+1},a'), & \text{otherwise},
+  \end{cases}\\
+  w_{a_t} &\leftarrow w_{a_t} + \alpha\bigl[y_t-Q_w(s_t,a_t)\bigr]\mathbf{x}(s_t).
+\end{align}
+
+\paragraph{Monte Carlo control.}
+After a completed episode of $L$ moves, Monte Carlo uses the reward-to-go at every visit. It applies the updates in reverse time order.
+\begin{align}
+  G_t &= \sum_{k=t}^{L-1}\gamma^{k-t}r_k,\\
+  w_{a_t} &\leftarrow w_{a_t} + \alpha\bigl[G_t-Q_w(s_t,a_t)\bigr]\mathbf{x}(s_t).
+\end{align}
+
+Both learners start with zero weights and train with an $\epsilon$-greedy exploration rule. At each step they choose a uniformly random legal action with probability $\epsilon$ and a highest-valued legal action otherwise. The exploration probability decreases linearly from one to a final value selected on validation layouts. Their standard evaluation policies choose a highest-valued legal action at every step.
+
+\paragraph{Q-learning + explore.}
+This evaluation variant uses the selected Q-learning weights and a count-based action rule. With $c_t$ the current square, let $N_t(c_t,a)$ count how often action $a$ has been taken from that square earlier in the episode. The policy first retains the least-used legal actions, then chooses the highest-valued action among them.
+\begin{align}
+  \mathcal{A}_{\min}(s_t) &=
+    \operatorname*{arg\,min}_{a\in\mathcal{A}(s_t)} N_t(c_t,a),\\
+  a_t &\in \operatorname*{arg\,max}_{a\in\mathcal{A}_{\min}(s_t)} Q_w(s_t,a).
+\end{align}
+Equal action values are resolved in the fixed move order. Counts start at zero each episode and the selected action's count increases by one after each move. The Q-learning weights are fixed during this evaluation.
 
 \section{FlyWire controller}
 \subsection{Circuit extraction and controls}
@@ -103,7 +125,7 @@ Here $W$ is the fixed connection matrix and entries of the fixed input projectio
 The biological roles in Table~\ref{tab:neurons} guided the selection of cell populations. In this controller all recurrent weights are positive, and the readout can use the activity of every selected unit. The model tests the effect of a wiring pattern in a simplified recurrent policy.
 
 \subsection{Readout training and selection}
-A generation has a population of 16, which all have a full parameter set. The first includes the initial readout (random Gaussian noise with standard deviation 0.05) and 15 mutations of it. Later generations don't change the previous winner and create 15 candidates by sampling from the top four readouts and adding the initial readout. All candidates in a generation see the same training batch and are ranked by mean undiscounted return (average total reward by an agent without a discount factor). The earlier protocols draw eight training layouts (mazes) per generation. Joint-size training draws one layout per size, training across multiple sizes at once (Figure~\ref{fig:training}).
+A generation has a population of 16, which all have a full parameter set. The first includes the initial readout (random Gaussian noise with standard deviation 0.05) and 15 mutations of it. In later generations, the highest-ranked readout carries forward unchanged. Each of the other 15 candidates is generated by sampling a parent uniformly from the top four readouts and adding zero-mean Gaussian noise with standard deviation 0.05 to its parameters. All candidates in a generation see the same training batch and are ranked by mean undiscounted return (average total reward by an agent without a discount factor). The earlier protocols draw eight training layouts (mazes) per generation. Joint-size training draws one layout per size, training across multiple sizes at once (Figure~\ref{fig:training}).
 
 We count every executed move (essentially the number of steps an agent takes), across all candidates and episodes, against the interaction budget. This allows for a better comparison between the FlyMaze RL and other path-finding methods. An unfinished generation leaves the current best-performing model unchanged. Checkpoints are ranked on validation layouts by completion rate, with ties being broken through the fewer mean moves. Earlier fly runs are also consider the untrained readout. The joint-size protocol selects from trained checkpoints. We evaluate the selected policies on test layouts, separate from both the training and validation layouts.
 
@@ -251,7 +273,6 @@ The Flask app replays physical move traces and shows move scores, visit counts, 
 \small
 \setlength{\itemsep}{1pt}
 \raggedright
-\bibitem{flyjack} Fan Pu Zeng, \emph{Fly Jack}. \href{https://fanpu.io/games/flyjack/}{Interactive demo}.
 \bibitem{flyjack-post} Fan Pu Zeng (@FanPu\_Zeng). \href{https://x.com/FanPu_Zeng/status/2098623661171495297}{X post}.
 \bibitem{dorkenwald} S. Dorkenwald et al., \emph{Neuronal wiring diagram of an adult brain}. Nature, vol. 634, 2024. \href{https://doi.org/10.1038/s41586-024-07558-y}{doi:10.1038/s41586-024-07558-y}.
 \bibitem{data} FlyWire Consortium, \emph{FlyWire Whole-brain Connectome Connectivity Data}. Version 783.0, Zenodo, 2024. \href{https://doi.org/10.5281/zenodo.10676866}{doi:10.5281/zenodo.10676866}.
