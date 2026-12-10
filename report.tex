@@ -63,9 +63,7 @@ Greedy Q-learning and Monte Carlo choose the highest-scoring legal move at every
 \end{figure}
 
 \subsection{Visit markers and walking baselines}
-These replays show why we give the fly an explicit preference for less-visited squares. A learned score can keep favoring the same moves even when the observation includes neighboring visit counts. The agent increments the visit count at the start and on every arrival. With marker preference enabled, the fly policy chooses the highest-scoring legal move among those leading to the least-visited neighbors. With marker preference disabled, it chooses the highest-scoring move among all legal moves. In both cases, equal scores are resolved by taking the first move in the fixed move order. The scent-only baseline chooses uniformly at random among legal moves leading to the least-visited neighbors.
-
-The marker preference is a form of biomimicry. Foraging bumblebees can use the chemical traces left by their own footsteps as a cue to avoid recently visited feeders \cite{wilmseltz}. In the fly simulation, each visit leaves a digital scent mark that lasts until the episode ends. The agent reads the counts on adjacent open squares. A neighbor with no marks takes priority over one with marks, and if all neighbors are marked the agent can revisit the least-marked ones to backtrack.
+Since greedy policies can get stuck, we give the fly an explicit preference for less-visited squares. This preference is a form of biomimicry. Foraging bumblebees can use the chemical traces left by their own footsteps as a cue to avoid recently visited feeders \cite{wilmseltz}. In the fly simulation, each visit leaves a digital scent mark that lasts until the episode ends. The agent reads the counts on adjacent open squares. A neighbor with no marks takes priority over one with marks, and if all neighbors are marked the agent can revisit the least-marked ones to backtrack.
 
 The DFS walker keeps a visited set and a stack for its active branch. It inspects neighboring openings in the fixed move order and walks to the first unvisited neighbor. If all neighbours have been visited, it takes one physical step back to its parent. This process traverses each search-tree edge at most twice, so it reaches any exit in a connected maze within the shared move limit. It gives a systematic local-exploration baseline with explicit memory.
 
@@ -101,7 +99,7 @@ This evaluation variant uses the selected Q-learning weights and a count-based a
 Equal action values are resolved in the fixed move order. Counts start at zero each episode and the selected action's count increases by one after each move. The Q-learning weights are fixed during this evaluation. The training reward favors a new square over a repeat visit by $0.10/T$. At evaluation, the count-based rule gives untried moves priority even when the learned score favors a move already taken. The fly's marker rule follows the same exploration principle and counts arrivals at each destination across all routes into it.
 
 \section{FlyWire controller}
-\subsection{Circuit extraction and controls}
+\subsection{Circuit extraction and degree-preserving rewire}
 We select neurons by their primary cell-type annotations in FlyWire version 783, the Female Adult Fly Brain dataset \cite{data,annotations}. We decided to limit the number of neurons, as (due to the nature of the task) the full fly brain connectome was deemed unnecessary. The smaller circuit contains the first five populations in Table~\ref{tab:neurons}, with the additions of PFL3 and the FC2 cell-types. The resulting 260-neuron circuit is used in the main experiment. For each directed pair (neuron $i$ to neuron $j$) we first sum the synapse counts, discard self-connections (eliminating values across the diagonals of the matrix) and pairs with fewer than five synapses (as a lower number of connections means less impact on the output), and assign the remaining edges weight $\log(1+\text{count})$. Using the $\log$ reduces the impact of using the raw sum values, as a few synapses with more connections would otherwise dominate the circuit. The full circuit retains 4,976 edges. Receivers index the rows of the recurrent matrix, which is scaled to a maximum row sum of 0.9.
 
 \begin{table}[H]
@@ -123,7 +121,7 @@ FC2A, B, C & 17, 28, 40 & Goal-related input to PFL3 \cite{pires}\\
 \end{tabularx}
 \end{table}
 
-The degree-preserving control repeatedly exchanges the senders of two directed edges, rejecting swaps that produce self-connections or duplicate edges. This preserves the in-degree and out-degree of every neuron. A second control samples distinct directed pairs without self-connections, retaining the number of edges while allowing individual degrees to vary. Both controls shuffle the original edge weights before applying the same maximum row-sum normalization. They preserve the model size and the weight distribution before normalization. The overall normalization factor and the input received by each neuron can still vary across graphs.
+The degree-preserving rewire repeatedly exchanges the senders of two directed edges, rejecting swaps that produce self-connections or duplicate edges. This preserves each neuron's number of incoming and outgoing connections while changing its connection partners. We shuffle the original edge weights across the rewired connections and apply the same maximum row-sum normalization as for the original circuit. The overall normalization factor and the input received by each neuron can still vary across graphs.
 
 \subsection{Fixed recurrence and learned readout}
 The controller adapts the leaky recurrent update in \texttt{fly-gym} \cite{flygym}. For observation $s$ and state $h_t$,
@@ -158,7 +156,7 @@ We count every executed move (essentially the number of steps an agent takes), a
 \toprule
 Experiment & Training & Validation & Held-out comparison & Move budget \\\midrule
 Early benchmark & 120 at \maze{11}, \maze{15} & 30 at \maze{11}, \maze{15} &
-50 at the familiar sizes and 50 at \maze{21} & 250,000\\
+50 across \maze{11} and \maze{15}, plus 50 at \maze{21} & 250,000\\
 Transfer and extension & Same 120 & Same 30 &
 250 per size, \maze{21} through \maze{101} & 250,000\\
 Circuit expansion & 120 at \maze{11}, \maze{15} & 30 at \maze{11}, \maze{15} &
@@ -177,13 +175,12 @@ We evaluated transfer with four suites of 250 larger layouts, then added five mo
 \subsection{Joint-size comparison}
 The main experiment trained the 260-neuron circuit with marker preference on all eleven sizes, \maze{11}, \maze{15}, and every ten cells from \maze{21} to \maze{101}. Table~\ref{tab:protocol} lists the splits. The generator alternates between layouts with and without loops within a size and excludes duplicate layouts and seeds across splits. Every size contributes equally to the pooled test score.
 
-The comparison uses six matched training seeds. For each seed the original and controls share the input projection, initial readout, maze splits, and sequence of candidate batches. The controls each get a seeded graph. Models are trained and selected separately within each condition. Both walking baselines run on the same held-out mazes.
+The comparison uses six matched training seeds. For each seed, the original circuit and its degree-preserving rewire share the input projection, initial readout, maze splits, and sequence of candidate batches. We generate one rewired graph per training seed and train and select the two policies separately. Both walking baselines run on the same held-out mazes.
 
 \subsection{Metrics and paired analysis}
 For a successful episode, route efficiency is $d^*/L$, where $L$ counts every step, including revisits and backtracking. An unsuccessful run scores zero. The metric uses breadth-first search on the complete layout after the episode to obtain $d^*$, the shortest possible path length. Completion rate reports how often a policy found the exit, and mean moves includes all runs. Together these measures describe how often a policy succeeds and the cost it incurs searching.
 
-For the joint-size test, we average the original-minus-control difference over layouts within each size and then average equally across sizes. This gives one difference per training seed. We report the mean and use a two-sided exact sign test on the six paired differences. The test uses the direction of each nonzero difference. The 550 layouts diversify the evaluation of each trained policy. The six pairs determine the resolution of the wiring comparison.
-
+    Our goal is to find out: \textbf{does the original fly wiring tend to navigate more efficiently than the degree-preserving rewired control?} For each training seed (0–5), we evaluate the original and rewired policies on the same 550 held-out layouts. Within each maze size, we average the original-minus-rewired differences, then give each size equal weight. This yields one paired difference per seed. We report the mean of the six differences and use a two-sided exact sign test to assess whether either wiring wins more consistently. Assuming both wirings are equally likely to win, the p-value is the probability of observing a split at least as uneven as the one we observe, in either direction.
 \section{Results}
 \subsection{Markers and local baselines}
 In the goal-informed pilot, marker preference increased original-circuit completion on \maze{21} mazes from 6.0\% to 100\% and cut revisits from 92.6\% to 7.9\%. The marker effect persisted after removal of the goal cue. On held-out \maze{21} hidden-exit mazes, original-circuit completion increased from 11.3\% to 99.7\% (Figure~\ref{fig:scent}).
@@ -217,7 +214,7 @@ Rewired, markers on & 99.7 & 157.8 & 0.516\\
 \end{tabularx}
 \end{table}
 
-The scent-only policy and DFS walker found every \maze{21} exit. With marker preference enabled, the original network had a mean efficiency of 0.581 to the rewire's 0.516 on that size. Pooling the familiar and larger suites, the original was ahead in five of six pairs by 0.037 on average ($p=0.219$).
+The scent-only policy and DFS walker found every \maze{21} exit. With marker preference enabled, the original network had a mean efficiency of 0.581 to the rewire's 0.516 on that size. Across the held-out \maze{11}, \maze{15}, and \maze{21} mazes, the original was ahead in five of six pairs by 0.037 on average ($p=0.219$).
 
 \subsection{Transfer and circuit selection}
 In the small-maze training protocol, the original circuit had a positive mean gap over the rewire across the larger sizes (Figure~\ref{fig:transfer}). The gap grew by 0.020 from \maze{31} to \maze{51} ($p=0.219$). In the extension, it fell from 0.026 at \maze{61} to 0.016 at \maze{101} ($p=0.688$ for the change). The paired differences varied across sizes, giving little evidence of a widening gap.
@@ -231,7 +228,7 @@ In the small-maze training protocol, the original circuit had a positive mean ga
 
 In the circuit-selection pilot, original route efficiency was 0.456 for the compass circuit, 0.448 with PFL3, and 0.478 with PFL3 and FC2. The full circuit was ahead of the smaller one in four of six matched seeds ($p=0.688$). We used the full circuit for joint-size training to include the steering-related populations. This pilot varied both the populations and the number of units.
 
-\subsection{Joint training and wiring controls}
+\subsection{Joint training and wiring comparison}
 The original circuit completed slightly more mazes than its degree-preserving rewire, while the rewire averaged slightly higher route efficiency (Table~\ref{tab:joint}). The original-minus-rewire efficiency difference was $-0.005$, with a paired sample standard deviation of 0.013. The original was ahead in two of six pairs ($p=0.688$). The difference also changed sign across sizes (Figure~\ref{fig:joint}). The DFS walker had the highest pooled route efficiency.
 
 \begin{table}[H]
@@ -245,7 +242,6 @@ Method & Success (\%) & Moves & Route efficiency\\\midrule
 DFS walker & 100.0 & 1,301.7 & 0.469\\
 Original FlyWire & 96.1 & 2,313.3 & 0.426\\
 Degree-preserving rewire & 94.9 & 2,481.7 & 0.431\\
-Fixed-edge-count random & 96.7 & 2,194.2 & 0.429\\
 Scent only & 98.4 & 1,905.7 & 0.416\\
 \bottomrule
 \end{tabularx}
@@ -258,21 +254,12 @@ Scent only & 98.4 & 1,905.7 & 0.416\\
 \label{fig:joint}
 \end{figure}
 
-The degree-preserving control scored 0.0024 higher than the fixed-edge-count random control ($p=0.688$). Figure~\ref{fig:random} shows that the size-wise gaps against the random control vary for both trained circuits. The standard deviation of in-degree was 15.84 in the original graph and averaged 4.26 in the random graphs. Mean normalized row sum was 0.283 in the original and 0.522 in the random graphs. This comparison changes both degree variation and the average scale of recurrent input.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.90\linewidth]{reports/fly-random-wiring.png}
-\caption{Fixed-edge-count control on the joint test set. Panel B compares both trained wiring conditions against the same random control, pairing by training seed.}
-\label{fig:random}
-\end{figure}
-
 \section{Discussion}
 Marker preference supplied much of the exploration in these mazes. The scent-only baseline shows what the visit rule can do without a learned ranking. With markers enabled, the recurrent output influences decisions among equally marked destinations. This limits the opportunities for wiring differences to change the route. The DFS walker has more explicit exploration memory than the learned policies and gives a systematic-search reference.
 
-The small original-wiring edge in the early benchmark and the slight reversal under joint-size training leave the topology hypothesis unresolved. Each estimate describes a specific combination of circuit, training sizes, and movement rule. With six matched seeds, the sign test has limited ability to distinguish small or variable effects. The fixed-edge-count comparison also gives little evidence that retaining each neuron's degree explains performance under this protocol.
+The small original-wiring edge in the early benchmark and the slight reversal under joint-size training leave the topology hypothesis unresolved. Each estimate describes a specific combination of circuit, training sizes, and movement rule. With six matched seeds, the sign test has limited ability to distinguish small or variable effects.
 
-The hypothesis applies to one extracted graph and a simplified controller. Positive recurrent weights omit inhibitory effects, and the random projection abstracts the physiological inputs to each population. Testing additional rewires per training seed could distinguish variation due to the graph from variation due to training. Matching recurrent input scale would help isolate the effects of degree variation.
+The hypothesis applies to one extracted graph and a simplified controller. Positive recurrent weights omit inhibitory effects, and the random projection abstracts the physiological inputs to each population. Testing additional rewires per training seed could distinguish variation due to the graph from variation due to training. Matching recurrent input scale would help isolate the effect of changing connection partners.
 
 \section{Implementation and reproduction}
 The Flask app replays physical move traces and shows move scores, visit counts, and activity by cell type. The benchmark records maze seeds, exits, loop flags, checkpoint curves, and wiring seeds. The archived results in \texttt{reports/} support the tables and plots and include the earlier goal-informed pilot. The repository README gives the current hidden-exit benchmark commands. \href{https://github.com/mizly/COMP3106-Final}{FlyMaze repository.}
