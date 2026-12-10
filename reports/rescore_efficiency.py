@@ -108,6 +108,28 @@ def plot_seed_effects(data):
     plt.close(fig)
 
 
+def plot_marker_completion(data):
+    fig, ax = plt.subplots(figsize=(6.5, 3.25), layout="constrained")
+    splits = ("test_id", "test_ood")
+    methods = (("fly_no_markers", "Markers off", -0.17, "#8facbf"),
+               ("fly", "Markers on", 0.17, COLORS[0]))
+    for method, label, offset, color in methods:
+        rates = [data["methods"][method][split]["success_rate"]["mean"] for split in splits]
+        bars = ax.bar([offset, 1 + offset], rates, width=0.3, label=label, color=color)
+        ax.bar_label(bars, labels=[f"{rate:.1%}" if rate < 1 else "100%" for rate in rates], padding=3)
+    ax.set_ylabel("Held-out maze completion")
+    ax.set_xticks([0, 1], ["11\N{MULTIPLICATION SIGN}11 and 15\N{MULTIPLICATION SIGN}15", "21\N{MULTIPLICATION SIGN}21"])
+    ax.set_ylim(0, 1.11)
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 1])
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", alpha=0.25)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.legend(*ax.get_legend_handles_labels(), frameon=False, loc="outside upper center", ncols=2)
+    fig.savefig(REPORTS / "hidden-exit-marker-completion.png", dpi=240)
+    plt.close(fig)
+
+
 def main():
     names = (
         "benchmark-results.json", "fly-training-benchmark.json.gz", "hidden-exit-benchmark.json.gz",
@@ -138,7 +160,9 @@ def main():
     for filename, layouts in (("fly-maze-scaling.png", transfer_layouts), ("steering-all-sizes.png", joint_layouts)):
         gaps = [data["fly_topology_comparison"][split]["mean"] for _, data, split in layouts]
         plot_sizes(filename, layouts, SERIES, [("Original minus rewired", gaps, "#235382")])
-    plot_seed_effects(archives["hidden-exit-benchmark.json.gz"])
+    hidden_exit = archives["hidden-exit-benchmark.json.gz"]
+    plot_seed_effects(hidden_exit)
+    plot_marker_completion(hidden_exit)
     plot_sizes("fly-random-wiring.png", [(width, {"methods": combined}, split) for width, _, split in joint_layouts],
                (*SERIES[:2], ("fly_random", "Fixed-edge-count random")), [
                    (f"{label} minus random", [random["comparisons_against_random_wiring"][method][split]["mean"]
