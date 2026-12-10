@@ -155,39 +155,12 @@ h2 {
 input[type="range"] { display: block; width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
 
 .maze-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--size), minmax(0, 1fr));
-  grid-template-rows: repeat(var(--size), minmax(0, 1fr));
+  display: block;
+  width: 100%;
+  height: auto;
   aspect-ratio: 1;
-  overflow: hidden;
-  border-radius: 6px;
   background: var(--wall);
 }
-
-.cell, .swatch { background: var(--cell-color); }
-
-.wall { --cell-color: var(--wall); }
-.passage { --cell-color: var(--passage); }
-.explored { --cell-color: var(--explored); }
-.current { --cell-color: var(--current); }
-.cell.current:is(.start, .goal) { box-shadow: inset 0 0 0 2px var(--current); }
-.path { --cell-color: var(--path); }
-.start { --cell-color: var(--start); }
-.goal { --cell-color: var(--goal); }
-
-.cell.start, .cell.goal {
-  display: grid;
-  place-items: center;
-}
-
-.cell.start::after, .cell.goal::after {
-  content: "";
-  width: 36%;
-  aspect-ratio: 1;
-  background: white;
-}
-
-.cell.start::after { border-radius: 50%; }
 
 .legend {
   display: flex;
@@ -212,6 +185,23 @@ input[type="range"] { display: block; width: 100%; margin: 0; accent-color: var(
   height: 10px;
   border-radius: 2px;
 }
+
+.swatch.explored { background: var(--explored); }
+.swatch.current { background: var(--current); }
+.swatch.path { background: var(--path); }
+.swatch.start { background: var(--start); }
+.swatch.goal { background: var(--goal); }
+
+.maze-exports {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.export-error { text-align: center; font-size: 0.8125rem; color: var(--muted); }
+.export-error:not(:empty) { margin-top: 6px; }
 
 .control-panel { padding: 13px; }
 .control-panel .panel-heading { margin-bottom: 10px; }

@@ -52,12 +52,17 @@
             </div>
             <button type="button" class="button new-maze" id="new-maze">New maze</button>
           </div>
-          <div class="maze-grid" id="maze-board" role="img"></div>
+          <svg class="maze-grid" id="maze-board" role="img"></svg>
           <ul class="legend" aria-label="Maze legend">
             {% for state, label in [('start', 'Start'), ('goal', 'Exit'), ('explored', 'Explored'), ('current', 'Current'), ('path', 'Path')] %}
               <li><span class="swatch {{ state }}" aria-hidden="true"></span>{{ label }}</li>
             {% endfor %}
           </ul>
+          <div class="maze-exports" role="group" aria-label="Export maze">
+            <button type="button" class="button" data-export="png">Export PNG</button>
+            <button type="button" class="button" data-export="svg">Export SVG</button>
+          </div>
+          <p class="export-error" id="export-error" role="status"></p>
         </section>
 
         <section class="panel control-panel" aria-labelledby="agent-heading">

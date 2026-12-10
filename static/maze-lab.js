@@ -1,5 +1,11 @@
 const initial = JSON.parse(document.getElementById("initial-simulation").textContent);
 const board = document.getElementById("maze-board");
+const mazeStyles = getComputedStyle(board);
+const mazeColors = Object.fromEntries(
+  ["wall", "passage", "explored", "current", "path", "start", "goal"].map((state) =>
+    [state, mazeStyles.getPropertyValue(`--${state}`).trim()]),
+);
+const exportError = document.getElementById("export-error");
 const statusElement = document.getElementById("status");
 const play = document.getElementById("play");
 const playLabel = document.getElementById("play-label");
@@ -39,6 +45,7 @@ let timer = null;
 let pending = null;
 let failed = false;
 let cells = [];
+let currentEndpoint;
 
 function lastStep() {
   return result.trace.steps.length - 1;
@@ -58,18 +65,87 @@ function syncSizeControls(size) {
   sizeSlider.setAttribute("aria-valuetext", `${preset} by ${preset}`);
 }
 
+function svgElement(tag, attributes) {
+  const element = document.createElementNS(board.namespaceURI, tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  return element;
+}
+
 function renderBoard() {
   const { maze } = result;
-  board.style.setProperty("--size", maze.size);
+  const dimension = maze.size * Math.ceil(2048 / maze.size);
+  board.setAttribute("viewBox", `0 0 ${maze.size} ${maze.size}`);
+  board.setAttribute("width", dimension);
+  board.setAttribute("height", dimension);
   const exitRow = Math.floor(maze.goal / maze.size) + 1;
   const exitColumn = maze.goal % maze.size + 1;
   board.setAttribute("aria-label", `${maze.size} by ${maze.size} maze with the start at top left and the exit at row ${exitRow}, column ${exitColumn}`);
   document.getElementById("maze-size").textContent = `${maze.size} × ${maze.size}`;
   document.getElementById("maze-seed").textContent = result.settings.seed;
 
-  const fragment = document.createDocumentFragment();
-  cells = maze.open.map(() => fragment.appendChild(document.createElement("span")));
-  board.replaceChildren(fragment);
+  const tiles = svgElement("g", { "shape-rendering": "crispEdges" });
+  tiles.append(svgElement("rect", { width: maze.size, height: maze.size, fill: mazeColors.wall }));
+  cells = maze.open.map((open, index) => {
+    if (!open) return null;
+    return tiles.appendChild(svgElement("rect", {
+      x: index % maze.size, y: Math.floor(index / maze.size), width: 1, height: 1,
+    }));
+  });
+  const startMarker = svgElement("circle", {
+    cx: maze.start % maze.size + 0.5, cy: Math.floor(maze.start / maze.size) + 0.5,
+    r: 0.18, fill: "white",
+  });
+  const goalMarker = svgElement("rect", {
+    x: maze.goal % maze.size + 0.32, y: Math.floor(maze.goal / maze.size) + 0.32,
+    width: 0.36, height: 0.36, fill: "white",
+  });
+  currentEndpoint = svgElement("rect", {
+    width: 0.9, height: 0.9, fill: "none", stroke: mazeColors.current, "stroke-width": 0.1,
+  });
+  board.replaceChildren(tiles, startMarker, goalMarker, currentEndpoint);
+}
+
+async function rasterizeMaze(svg, dimension) {
+  const url = URL.createObjectURL(svg);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = dimension;
+    canvas.getContext("2d").drawImage(image, 0, 0, dimension, dimension);
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("Could not encode maze PNG"));
+      }, "image/png");
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function exportMaze(format) {
+  const { size, seed, loops, algorithm } = result.settings;
+  const step = cursor > 0 ? `-${algorithm}-step-${cursor + 1}` : "";
+  const filename = `maze-${size}x${size}-seed-${seed}-${loops ? "loops" : "no-loops"}${step}.${format}`;
+  const svg = new Blob([new XMLSerializer().serializeToString(board)], { type: "image/svg+xml" });
+  exportError.textContent = "";
+
+  try {
+    const blob = format === "png" ? await rasterizeMaze(svg, board.width.baseVal.value) : svg;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    exportError.textContent = `Could not export ${format.toUpperCase()}. Try again.`;
+  }
 }
 
 function renderPlayback() {
@@ -82,14 +158,22 @@ function renderPlayback() {
   const path = new Set(complete ? trace.path : []);
 
   cells.forEach((cell, index) => {
-    let state = maze.open[index] ? "passage" : "wall";
+    if (!cell) return;
+    let state = "passage";
     if (explored.has(index)) state = "explored";
     if (path.has(index)) state = "path";
+    if (index === current) state = "current";
     if (index === maze.start) state = "start";
     if (index === maze.goal) state = "goal";
-    const className = `cell ${state}${index === current ? " current" : ""}`;
-    if (cell.className !== className) cell.className = className;
+    const color = mazeColors[state];
+    if (cell.getAttribute("fill") !== color) cell.setAttribute("fill", color);
   });
+  const atEndpoint = current === maze.start || current === maze.goal;
+  currentEndpoint.setAttribute("display", atEndpoint ? "inline" : "none");
+  if (atEndpoint) {
+    currentEndpoint.setAttribute("x", current % maze.size + 0.05);
+    currentEndpoint.setAttribute("y", Math.floor(current / maze.size) + 0.05);
+  }
 
   let statusLabel = "Ready";
   let buttonLabel = "Run agent";
@@ -268,6 +352,10 @@ document.getElementById("new-maze").addEventListener("click", () => {
   if (seed === settings.seed) seed = (seed + 1) >>> 0;
   seedField.value = seed;
   loadSimulation({ seed });
+});
+
+document.querySelectorAll("[data-export]").forEach((button) => {
+  button.addEventListener("click", () => exportMaze(button.dataset.export));
 });
 
 document.getElementById("seed-form").addEventListener("submit", (event) => {
