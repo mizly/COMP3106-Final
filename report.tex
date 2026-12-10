@@ -37,7 +37,7 @@ An agent searching for a hidden exit must choose where to explore before it know
 
 FlyWire provides a directed connectivity map of an adult fruit fly brain \cite{dorkenwald,data}. We use cell annotations to select populations from the central complex involved in heading and steering \cite{annotations,turnerevans,pires}. Their connections define the recurrent layer of a controller. A fixed projection supplies the maze observations, and a trained linear readout scores the moves. This setup makes the wiring manipulable while keeping the training algorithm and interface to the maze fixed.
 
-Visit markers give the controller information about nearby squares it has already entered. We vary whether the movement rule gives priority to the least-visited destinations, compare against a scent-only baseline that chooses uniformly among the least-visited neighbors, and include a physical depth-first walker. The sequence of experiments tests the observation design, transfer to larger layouts, and the topology hypothesis under joint-size training.
+The experiments test how the agents explore, how well they transfer to larger layouts, and whether the original wiring improves route efficiency under joint-size training.
 
 \section{Maze and agents}
 \subsection{Environment and observations}
@@ -52,8 +52,20 @@ The training reward is shared by all hidden-exit learners. For a move from $s$ t
 \end{equation}
 where $g$ is the exit and $V_t$ is the set of cells visited before the move. Each step incurs a penalty of $0.25/T$, with an additional $0.10/T$ for revisiting a cell. Dividing by $T$ caps the total step and revisit penalty at $0.35$ for any maze size, while reaching the exit earns $2$.
 
+\subsection{Why greedy policies get stuck}
+Greedy Q-learning and Monte Carlo choose the highest-scoring legal move at every step. However, in mazes with loops, this can lead to these methods getting stuck. Figure~\ref{fig:exploration-loops} shows how this can trap them in two loop-enabled \maze{21} mazes.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{reports/exploration-loops.pdf}
+\caption{Greedy Q-learning and Monte Carlo getting stuck in a loop.}
+\label{fig:exploration-loops}
+\end{figure}
+
 \subsection{Visit markers and walking baselines}
-The agent increments the visit count at the start and on every arrival. With marker preference enabled, the fly policy chooses the highest-scoring legal move among those leading to the least-visited neighbors. With marker preference disabled, it chooses the highest-scoring move among all legal moves. In both cases, equal scores are resolved by taking the first move in the fixed move order. The scent-only baseline chooses uniformly at random among legal moves leading to the least-visited neighbors.
+These replays show why we give the fly an explicit preference for less-visited squares. A learned score can keep favoring the same moves even when the observation includes neighboring visit counts. The agent increments the visit count at the start and on every arrival. With marker preference enabled, the fly policy chooses the highest-scoring legal move among those leading to the least-visited neighbors. With marker preference disabled, it chooses the highest-scoring move among all legal moves. In both cases, equal scores are resolved by taking the first move in the fixed move order. The scent-only baseline chooses uniformly at random among legal moves leading to the least-visited neighbors.
+
+The marker preference is a form of biomimicry. Foraging bumblebees can use the chemical traces left by their own footsteps as a cue to avoid recently visited feeders \cite{wilmseltz}. In the fly simulation, each visit leaves a digital scent mark that lasts until the episode ends. The agent reads the counts on adjacent open squares. A neighbor with no marks takes priority over one with marks, and if all neighbors are marked the agent can revisit the least-marked ones to backtrack.
 
 The DFS walker keeps a visited set and a stack for its active branch. It inspects neighboring openings in the fixed move order and walks to the first unvisited neighbor. If all neighbours have been visited, it takes one physical step back to its parent. This process traverses each search-tree edge at most twice, so it reaches any exit in a connected maze within the shared move limit. It gives a systematic local-exploration baseline with explicit memory.
 
@@ -86,7 +98,7 @@ This evaluation variant uses the selected Q-learning weights and a count-based a
     \operatorname*{arg\,min}_{a\in\mathcal{A}(s_t)} N_t(c_t,a),\\
   a_t &\in \operatorname*{arg\,max}_{a\in\mathcal{A}_{\min}(s_t)} Q_w(s_t,a).
 \end{align}
-Equal action values are resolved in the fixed move order. Counts start at zero each episode and the selected action's count increases by one after each move. The Q-learning weights are fixed during this evaluation.
+Equal action values are resolved in the fixed move order. Counts start at zero each episode and the selected action's count increases by one after each move. The Q-learning weights are fixed during this evaluation. The training reward favors a new square over a repeat visit by $0.10/T$. At evaluation, the count-based rule gives untried moves priority even when the learned score favors a move already taken. The fly's marker rule follows the same exploration principle and counts arrivals at each destination across all routes into it.
 
 \section{FlyWire controller}
 \subsection{Circuit extraction and controls}
@@ -265,6 +277,8 @@ The hypothesis applies to one extracted graph and a simplified controller. Posit
 \section{Implementation and reproduction}
 The Flask app replays physical move traces and shows move scores, visit counts, and activity by cell type. The benchmark records maze seeds, exits, loop flags, checkpoint curves, and wiring seeds. The archived results in \texttt{reports/} support the tables and plots and include the earlier goal-informed pilot. The repository README gives the current hidden-exit benchmark commands. \href{https://github.com/mizly/COMP3106-Final}{FlyMaze repository.}
 
+To reproduce Figure~\ref{fig:exploration-loops} in the app, set the size to \maze{21} and enable \emph{Allow loops}. Select Q-learning with seed 67 and seek to steps 104 and 105, or select Monte Carlo with seed 6 and seek to steps 221 through 233. Select \emph{Q-learning + explore} to replay the first comparison. From the repository root, run \texttt{python -m reports.plot\_exploration\_loops} with the app environment and Matplotlib installed to regenerate the vector PDF and SVG. The script also applies the count-based rule to the shipped Monte Carlo weights for the second comparison.
+
 \section*{Statement of contributions}
 [Add each group member's contributions, if applicable.]
 
@@ -280,5 +294,6 @@ The Flask app replays physical move traces and shows move scores, visit counts, 
 \bibitem{turnerevans} D. B. Turner-Evans et al., \emph{The Neuroanatomical Ultrastructure and Function of a Biological Ring Attractor}. Neuron, vol. 108, pp. 145--163.e10, 2020. \href{https://doi.org/10.1016/j.neuron.2020.08.006}{doi:10.1016/j.neuron.2020.08.006}.
 \bibitem{pires} P. Mussells Pires et al., \emph{Converting an allocentric goal into an egocentric steering signal}. Nature, vol. 626, pp. 808--818, 2024. \href{https://doi.org/10.1038/s41586-023-07006-3}{doi:10.1038/s41586-023-07006-3}.
 \bibitem{flygym} B. Wang and J. Chen, \texttt{fly-gym} leaky connectome RNN implementation. \href{https://github.com/ben-gitdev/fly-gym/blob/main/models/connectome_rnn_model.py}{Recurrent model source}.
+\bibitem{wilmseltz} J. Wilms and T. Eltz, \emph{Foraging scent marks of bumblebees: footprint cues rather than pheromone signals}. Naturwissenschaften, vol. 95, pp. 149--153, 2008. \href{https://doi.org/10.1007/s00114-007-0298-z}{doi:10.1007/s00114-007-0298-z}.
 \end{thebibliography}
 \end{document}
