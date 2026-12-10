@@ -31,10 +31,6 @@
                       <input type="number" inputmode="numeric" id="size" min="{{ min_size }}" max="{{ max_size }}" required value="{{ initial.settings.size }}" aria-describedby="size-hint">
                       <small id="size-hint">Press Enter to set size.</small>
                     </form>
-                    <label class="loop-option">
-                      <input type="checkbox" id="loops"{% if initial.settings.loops %} checked{% endif %}>
-                      Allow loops
-                    </label>
                   </div>
                 </details>
                 <span aria-hidden="true">/</span>
@@ -48,6 +44,10 @@
                     </div>
                   </form>
                 </details>
+                <label class="loop-option">
+                  <input type="checkbox" id="loops"{% if initial.settings.loops %} checked{% endif %}>
+                  Allow loops
+                </label>
               </div>
             </div>
             <button type="button" class="button new-maze" id="new-maze">New maze</button>

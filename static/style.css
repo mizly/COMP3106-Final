@@ -141,7 +141,7 @@ h2 {
   color: var(--ink);
 }
 
-.editor-panel label:not(.loop-option) { display: block; margin-bottom: 5px; }
+.editor-panel label { display: block; margin-bottom: 5px; }
 .editor-panel input[type="number"] { width: 100%; padding: 0 9px; font-variant-numeric: tabular-nums; }
 .size-panel small { display: block; margin-top: 4px; color: var(--muted); font-size: 0.75rem; }
 .size-panel form { margin-top: 10px; }
@@ -403,7 +403,7 @@ label { font-size: 0.875rem; }
 
 .loop-option {
   display: flex;
-  min-height: 40px;
+  min-height: 24px;
   align-items: center;
   gap: 7px;
   cursor: pointer;
