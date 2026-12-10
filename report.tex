@@ -1,4 +1,4 @@
-\documentclass[11pt,letterpaper]{article}
+﻿\documentclass[11pt,letterpaper]{article}
 \usepackage[margin=0.85in,headheight=14pt]{geometry}
 \usepackage{amsmath,amssymb,booktabs,tabularx,graphicx}
 \usepackage{fancyhdr,float,titlesec,microtype}
@@ -15,17 +15,24 @@
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 
 \title{\sffamily\bfseries FlyMaze\\[3pt]\large Testing Fruit Fly Wiring in a Hidden-Exit Maze}
-\author{\normalsize [Name(s) and student number(s)]\\[3pt]\normalsize COMP 3106 A --- Fall 2026}
+\author{\normalsize Vu Cao (101312639) - Jiaxuan Li (101310366) - Vaibhav Panchanadam\\[3pt]\normalsize COMP 3106 A --- Fall 2026}
 \date{}
 
 \begin{document}
 \maketitle
 \thispagestyle{empty}
 
-\section*{Abstract}
-We tested whether a recurrent network drawn from the fruit fly connectome learns more efficient routes to hidden maze exits than the same model with rewired connections. We trained linear readouts by neuroevolution on procedurally generated mazes, with separate layouts for training, checkpoint selection, and testing. A visit-marker ablation tested how much of the exploration came from the movement rule. The main comparison used six matched seeds, 550 held-out mazes across eleven sizes, and controls for both wiring and exploration. The original circuit had a small edge in the early hidden-exit benchmark. In the main experiment, route efficiency averaged 0.426 for the original circuit and 0.431 for the degree-preserving rewire. The evidence for a wiring advantage was inconclusive.
-
 \section{Introduction}
+Inspired by social media posts of using a fly's brain to accomplish various tasks (gambling, scrolling Instagram, or learning calculus), we wanted to experiment and learn about this ourselves. 
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.90\linewidth]{reports/blackjack.png}
+\caption[Playing blackjack with the fly's brain]{Playing blackjack with the fly's brain in \emph{Fly Jack} \cite{flyjack,flyjack-post}.}
+\label{fig:blackjack}
+\end{figure}
+
+Our goal was to simulate a maze environment, and measuring the fly brain's performance compared to other methods learned in class (Monte Carlo, q-learning). 
+
 An agent searching for a hidden exit must choose where to explore before it knows which route reaches the goal. We use a grid maze to study whether the recurrent connections in a fruit fly navigation circuit help a learned policy make those choices. Our hypothesis was that the original FlyWire topology would yield higher held-out route efficiency than a degree-preserving rewire under the same training and evaluation protocol.
 
 FlyWire provides a directed connectivity map of an adult fruit fly brain \cite{dorkenwald,data}. We use cell annotations to select populations from the central complex involved in heading and steering \cite{annotations,turnerevans,pires}. Their connections define the recurrent layer of a controller. A fixed projection supplies the maze observations, and a trained linear readout scores the moves. This setup makes the wiring manipulable while keeping the training algorithm and interface to the maze fixed.
@@ -36,25 +43,24 @@ Visit markers give the controller information about nearby squares it has alread
 \subsection{Environment and observations}
 The maze is a connected square grid with open cells and walls. Randomized depth-first carving builds the passages. In loop-enabled mazes, the generator removes 16\% of the eligible remaining passage walls, rounded up. The start is the top-left interior cell. A separate seeded draw places the exit uniformly among other open cells. An agent discovers it by stepping onto it.
 
-Moves go up, right, down, or left into an open cell and have unit cost. An episode ends at the exit or after $T=4|V|$ moves, where $V$ is the set of open cells. The learners receive 12 features consisting of four adjacent wall indicators, four indicators for the previous action, and four neighboring visit counts clipped at three and divided by three. At the start, the previous-action indicators are zero. The observation excludes position, exit coordinates, bearing, and distance. Different cells can produce the same observation, so the task is partially observable.
+Moves go up, right, down, or left into an open cell and have unit cost. An episode ends at the exit or after $T=4|V|$ moves, where $V$ is the set of open cells. The learners receive 12 features consisting of four adjacent wall indicators, four indicators for the previous action, and four neighboring visit counts clipped at three and divided by three. At the initial state, the previous-action indicators are zero. The observation excludes position, exit coordinates, bearing, and distance. Different cells can produce the same observation, so the task is partially observable.
 
-The training reward is shared by all hidden-exit learners. For a move to $s_{t+1}$, it is
+The training reward is shared by all hidden-exit learners. For a move from $s$ to $s'$, the reward is represented as:
 \begin{equation}
- r_t=2\mathbf{1}[s_{t+1}=g]
- -\frac{0.25+0.10\mathbf{1}[s_{t+1}\in V_t]}{T},
+  R(s,a,s') = 21[s' = g]
+  - \frac{0.25 + 0.101[s' \in V_t]}{T},
 \end{equation}
-where $g$ is the exit and $V_t$ is the set of cells already visited in the episode. The terminal bonus rewards success, and the costs distinguish shorter and less repetitive walks. Otherwise identical moves toward and away from the exit earn the same nonterminal reward.
+where $g$ is the exit and $V_t$ is the set of cells already visited in the episode. The reward function penalizes prioritizes minimizing the number of steps the agent is taking, and reducing the number of revisits (given that $s'$ is in $V_t$). This portion of the function is also divided by $T$ to ensure the values remain consistent for different maze sizes (as otherwise the cells explored would grow with the size of the maze). The reward for reaching the goal $g$ is much greater than if the agent simply expended all their moves, leading to the agents training to prioritize this reward.
 
 \subsection{Visit markers and walking baselines}
-The agent increments the visit count at the start and on every arrival. With marker preference enabled, the controller selects legal moves to neighbors with the smallest uncapped count, then chooses the highest-scoring move within that set. With the preference disabled, it scores all legal moves using the same input features. The ablation therefore isolates the explicit movement rule. The scent-only control uses the same least-visited rule and breaks ties uniformly at random.
+The agent increments the visit count at the start and on every arrival. When the marker preference is enabled, the controller will pick the best legal move to a neighbour with the lowest visit count. When the preference is disabled, it instead scores all the moves equally, and selects best overall move (disregarding previous visits). Ties, in this case, are broken by randomly selecting one of the best legal moves.
 
-The DFS walker keeps a visited set and a stack for its active branch. It inspects neighboring openings in the fixed move order and walks to the first unvisited neighbor. If all neighbors have been visited, it takes one physical step back to its parent. This process traverses each search-tree edge at most twice, so it reaches any exit in a connected maze within the shared move limit. It gives a systematic local-exploration baseline with explicit memory.
+The DFS walker keeps a visited set and a stack for its active branch. It inspects neighboring openings in the fixed move order and walks to the first unvisited neighbor. If all neighbours have been visited, it takes one physical step back to its parent. This process traverses each search-tree edge at most twice, so it reaches any exit in a connected maze within the shared move limit. It gives a systematic local-exploration baseline with explicit memory.
 
 \subsection{Linear reinforcement learning}
-Monte Carlo control and Q-learning estimate one action value per direction from the same local observations. For observation $o_t$, let $x_t=[1;o_t]$ and $Q_w(o_t,a)=w_a^\top x_t$. For the action taken, both update the corresponding weights by
+Monte Carlo control and Q-learning estimate one action value per direction from the same local observations. For state $s$, let $\mathbf{x}(s) = [1;\, o(s)]$ and $Q_w(s,a) = w_a^\top \mathbf{x}(s)$. For the action taken, both update the corresponding weights by
 \begin{equation}
- w_{a_t}\gets w_{a_t}+
-     \eta\bigl(y_t-Q_w(o_t,a_t)\bigr)x_t.
+  w_a \leftarrow w_a + \alpha \Bigl[ R(s,a,s') + \gamma \max_{a'} Q_w(s',a') - Q_w(s,a) \Bigr] \, \mathbf{x}(s)
 \end{equation}
 Monte Carlo uses the remaining undiscounted return from each visit in a completed episode. Q-learning adds $r_t$ to the largest next-state value among legal actions, with zero future value on termination.
 
@@ -62,7 +68,7 @@ Both begin with zero weights. The probability of making a random legal move deca
 
 \section{FlyWire controller}
 \subsection{Circuit extraction and controls}
-We select neurons by their primary cell-type annotations in FlyWire version 783 \cite{data,annotations}. The smaller circuit contains the first five populations in Table~\ref{tab:neurons}. Adding PFL3 and the FC2 populations forms the 260-neuron circuit used in the main experiment. For each directed pair we sum the synapse counts, discard self-connections and pairs with fewer than five synapses, and assign the remaining edges weight $\log(1+\text{count})$. The full circuit retains 4,976 edges. Receivers index the rows of the recurrent matrix, which is scaled to a maximum row sum of 0.9.
+We select neurons by their primary cell-type annotations in FlyWire version 783, the Female Adult Fly Brain dataset \cite{data,annotations}. We decided to limit the number of neurons, as (due to the nature of the task) the full fly brain connectome was deemed unnecessary. The smaller circuit contains the first five populations in Table~\ref{tab:neurons}, with the additions of PFL3 and the FC2 cell-types. The resulting 260-neuron circuit is used in the main experiment. For each directed pair (neuron $i$ to neuron $j$) we first sum the synapse counts, discard self-connections (eliminating values across the diagonals of the matrix) and pairs with fewer than five synapses (as a lower number of connections means less impact on the output), and assign the remaining edges weight $\log(1+\text{count})$. Using the $\log$ reduces the impact of using the raw sum values, as a few synapses with more connections would otherwise dominate the circuit. The full circuit retains 4,976 edges. Receivers index the rows of the recurrent matrix, which is scaled to a maximum row sum of 0.9.
 
 \begin{table}[H]
 \centering
@@ -86,20 +92,20 @@ FC2A, B, C & 17, 28, 40 & Goal-related input to PFL3 \cite{pires}\\
 The degree-preserving control repeatedly exchanges the senders of two directed edges, rejecting swaps that produce self-connections or duplicate edges. This preserves the in-degree and out-degree of every neuron. A second control samples distinct directed pairs without self-connections, retaining the number of edges while allowing individual degrees to vary. Both controls shuffle the original edge weights before applying the same maximum row-sum normalization. They preserve the model size and the weight distribution before normalization. The overall normalization factor and the input received by each neuron can still vary across graphs.
 
 \subsection{Fixed recurrence and learned readout}
-The controller adapts the leaky recurrent update in \texttt{fly-gym} \cite{flygym}. For observation $o_t$ and state $h_t$,
+The controller adapts the leaky recurrent update in \texttt{fly-gym} \cite{flygym}. For observation $s$ and state $h_t$,
 \begin{align}
- q_t &= \tanh(Wh_{t-1}+Uo_t),\\
- h_t &= h_{t-1}+\alpha(q_t-h_{t-1}),\\
+ q_t &= \tanh(Wh_{t-1}+Us),\\
+ h_t &= h_{t-1}+\lambda(q_t-h_{t-1}),\\
  z_t &= Bh_t+b .
 \end{align}
-Here $W$ is the fixed connection matrix and entries of the fixed input projection $U$ are drawn from a zero-mean Gaussian with standard deviation 0.6. The recurrent bias is zero, the leak $\alpha$ is 0.5 for all units, and $h_0=0$ at the start of each episode. The four components of $z_t$ score the moves. Evolution updates only $B$ and $b$, initially sampled from a zero-mean Gaussian with standard deviation 0.05.
+Here $W$ is the fixed connection matrix and entries of the fixed input projection $U$ are drawn from a zero-mean Gaussian (noise) with standard deviation 0.6. Note that $W$ is fixed to be able to measure the effectiveness of the actual fly-brain, as training it would modify the brain itself. $U$ is initialized to be random to be neutral rather than having a set input. The recurrent bias is zero, the leak $\lambda$ is 0.5 for all units (equally weighing past and present inputs), and $h_0=0$ at the start of each episode (new mazes prevent information being carried over from previous hidden states). The four components of $z_t$ score the moves. Evolution updates only $B$ and $b$, initially sampled from a zero-mean Gaussian with standard deviation 0.05. Training only these two components allows us to keep the matrix static, and see how useful the features produced by the matrix $W$ are.
 
 The biological roles in Table~\ref{tab:neurons} guided the selection of cell populations. In this controller all recurrent weights are positive, and the readout can use the activity of every selected unit. The model tests the effect of a wiring pattern in a simplified recurrent policy.
 
 \subsection{Readout training and selection}
-A generation contains 16 readouts. The first includes the initial readout and 15 mutations of it. Later generations retain the previous winner and create 15 candidates by sampling from the top four readouts and adding independent Gaussian noise with standard deviation 0.05 to each output parameter. All candidates in a generation see the same training batch and are ranked by mean undiscounted return. The earlier protocols draw eight training layouts per generation. Joint-size training draws one layout per size (Figure~\ref{fig:training}).
+A generation has a population of 16, which all have a full parameter set. The first includes the initial readout (random Gaussian noise with standard deviation 0.05) and 15 mutations of it. Later generations don't change the previous winner and create 15 candidates by sampling from the top four readouts and adding the initial readout. All candidates in a generation see the same training batch and are ranked by mean undiscounted return (average total reward by an agent without a discount factor). The earlier protocols draw eight training layouts (mazes) per generation. Joint-size training draws one layout per size, training across multiple sizes at once (Figure~\ref{fig:training}).
 
-We count every executed move, across all candidates and episodes, against the interaction budget. An unfinished generation leaves the incumbent unchanged. Checkpoints are ranked on validation layouts by completion rate, with fewer mean moves breaking ties. Earlier fly runs also consider the untrained readout. The joint-size protocol selects from trained checkpoints. We evaluate the selected policies on separate test layouts.
+We count every executed move (essentially the number of steps an agent takes), across all candidates and episodes, against the interaction budget. This allows for a better comparison between the FlyMaze RL and other path-finding methods. An unfinished generation leaves the current best-performing model unchanged. Checkpoints are ranked on validation layouts by completion rate, with ties being broken through the fewer mean moves. Earlier fly runs are also consider the untrained readout. The joint-size protocol selects from trained checkpoints. We evaluate the selected policies on test layouts, separate from both the training and validation layouts.
 
 \begin{figure}[H]
 \centering
@@ -245,6 +251,8 @@ The Flask app replays physical move traces and shows move scores, visit counts, 
 \small
 \setlength{\itemsep}{1pt}
 \raggedright
+\bibitem{flyjack} Fan Pu Zeng, \emph{Fly Jack}. \href{https://fanpu.io/games/flyjack/}{Interactive demo}.
+\bibitem{flyjack-post} Fan Pu Zeng (@FanPu\_Zeng). \href{https://x.com/FanPu_Zeng/status/2098623661171495297}{X post}.
 \bibitem{dorkenwald} S. Dorkenwald et al., \emph{Neuronal wiring diagram of an adult brain}. Nature, vol. 634, 2024. \href{https://doi.org/10.1038/s41586-024-07558-y}{doi:10.1038/s41586-024-07558-y}.
 \bibitem{data} FlyWire Consortium, \emph{FlyWire Whole-brain Connectome Connectivity Data}. Version 783.0, Zenodo, 2024. \href{https://doi.org/10.5281/zenodo.10676866}{doi:10.5281/zenodo.10676866}.
 \bibitem{annotations} FlyConnectome, \emph{FlyWire annotations}. \href{https://github.com/flyconnectome/flywire_annotations}{Annotation repository}.
