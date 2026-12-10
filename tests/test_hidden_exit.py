@@ -54,6 +54,20 @@ class HiddenExitTest(unittest.TestCase):
                     self.assertEqual(len(result["maze"]["open"]), size * size)
                     self.assertTrue(result["metrics"]["success"])
 
+    def test_custom_maze_sizes_are_available_within_slider_bounds(self):
+        with app.test_client() as client:
+            for size in (12, 23, 100):
+                with self.subTest(size=size):
+                    response = client.get(f"/api/simulation?size={size}")
+                    self.assertEqual(response.status_code, 200)
+                    result = response.get_json()
+                    self.assertEqual(result["settings"]["size"], size)
+                    self.assertEqual(len(result["maze"]["open"]), size * size)
+                    self.assertTrue(result["metrics"]["success"])
+            for size in (10, 102, "21.5"):
+                with self.subTest(size=size):
+                    self.assertEqual(client.get(f"/api/simulation?size={size}").status_code, 400)
+
     def test_dfs_walker_counts_backtracking_in_efficiency(self):
         maze = {"size": 5, "open": [i in {6, 7, 8, 11} for i in range(25)], "start": 6, "goal": 11}
         trace, metrics = timed_simulation(maze, "dfs_walk")

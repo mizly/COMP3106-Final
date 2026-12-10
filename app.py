@@ -7,6 +7,7 @@ from simulation import ALGORITHMS, LEARNERS, MAZE_SIZES, generate_maze, web_mode
 app = Flask(__name__)
 
 MAX_SEED = 2**32 - 1
+MIN_MAZE_SIZE, MAX_MAZE_SIZE = min(MAZE_SIZES), max(MAZE_SIZES)
 DEFAULT_SETTINGS = {"size": 21, "seed": 3106, "loops": True, "algorithm": "dfs_walk"}
 
 
@@ -30,13 +31,13 @@ def run_simulation(settings):
 
 @app.get("/")
 def index():
-    cell_types = fly.web_policy("fly").activity_labels if fly.MODEL_FILE.is_file() else fly.CELL_TYPES
     return render_template(
         "index.html",
         initial=run_simulation(DEFAULT_SETTINGS),
         algorithms=ALGORITHMS,
-        cell_types=cell_types,
         sizes=MAZE_SIZES,
+        min_size=MIN_MAZE_SIZE,
+        max_size=MAX_MAZE_SIZE,
         max_seed=MAX_SEED,
     )
 
@@ -49,9 +50,8 @@ def simulation():
     except ValueError:
         return jsonify(error="Size and seed must be integers."), 400
 
-    if size not in MAZE_SIZES:
-        choices = ", ".join(map(str, MAZE_SIZES))
-        return jsonify(error=f"Choose one of these maze sizes: {choices}."), 400
+    if not MIN_MAZE_SIZE <= size <= MAX_MAZE_SIZE:
+        return jsonify(error=f"Size must be between {MIN_MAZE_SIZE} and {MAX_MAZE_SIZE}."), 400
     if not 0 <= seed <= MAX_SEED:
         return jsonify(error=f"Seed must be between 0 and {MAX_SEED}."), 400
 

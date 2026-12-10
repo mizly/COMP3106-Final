@@ -15,7 +15,40 @@
           <div class="panel-heading board-heading">
             <div>
               <h2 id="maze-heading">Maze</h2>
-              <p class="board-meta"><span id="maze-size">{{ initial.maze.size }} × {{ initial.maze.size }}</span><span aria-hidden="true"> / </span>Seed <span id="maze-seed">{{ initial.settings.seed }}</span></p>
+              <div class="board-meta">
+                <details class="inline-editor" id="size-editor">
+                  <summary id="maze-size">{{ initial.maze.size }} × {{ initial.maze.size }}</summary>
+                  <div class="editor-panel size-panel">
+                    <label for="size-slider">Maze size presets</label>
+                    <input type="range" id="size-slider" min="0" max="{{ sizes|length - 1 }}" value="{{ sizes.index(initial.settings.size) }}" list="size-presets">
+                    <datalist id="size-presets">
+                      {% for size in sizes %}
+                        <option value="{{ loop.index0 }}" label="{{ size }}"></option>
+                      {% endfor %}
+                    </datalist>
+                    <form id="size-form">
+                      <label for="size">Custom size ({{ min_size }}–{{ max_size }})</label>
+                      <input type="number" inputmode="numeric" id="size" min="{{ min_size }}" max="{{ max_size }}" required value="{{ initial.settings.size }}" aria-describedby="size-hint">
+                      <small id="size-hint">Press Enter to set size.</small>
+                    </form>
+                    <label class="loop-option">
+                      <input type="checkbox" id="loops"{% if initial.settings.loops %} checked{% endif %}>
+                      Allow loops
+                    </label>
+                  </div>
+                </details>
+                <span aria-hidden="true">/</span>
+                <details class="inline-editor" id="seed-editor">
+                  <summary>Seed <span id="maze-seed">{{ initial.settings.seed }}</span></summary>
+                  <form class="editor-panel" id="seed-form">
+                    <label for="seed">Maze seed</label>
+                    <div class="editor-controls">
+                      <input type="number" inputmode="numeric" id="seed" min="0" max="{{ max_seed }}" required value="{{ initial.settings.seed }}">
+                      <button type="submit" class="button">Set seed</button>
+                    </div>
+                  </form>
+                </details>
+              </div>
             </div>
             <button type="button" class="button new-maze" id="new-maze">New maze</button>
           </div>
@@ -32,7 +65,7 @@
             <h2 id="agent-heading">Agent</h2>
             <p class="status" id="status" role="status" data-complete="false">Ready</p>
           </div>
-          <fieldset class="algorithm-picker" id="algorithms" aria-describedby="algorithm-description">
+          <fieldset class="algorithm-picker" id="algorithms">
             <legend class="sr-only">Algorithm</legend>
             {% for value, (label, description) in algorithms.items() %}
               <label class="algorithm-option">
@@ -41,28 +74,44 @@
               </label>
             {% endfor %}
           </fieldset>
-          <p class="algorithm-description" id="algorithm-description">{{ algorithms[initial.settings.algorithm][1] }}</p>
           <div class="playback">
             <button type="button" class="button primary" id="play">
               <span class="play-icon" aria-hidden="true"></span><span id="play-label">Run agent</span>
             </button>
-            <button type="button" class="button" id="step">Step</button>
-            <button type="button" class="button" id="reset" disabled>Reset</button>
-          </div>
-          <div class="speed-row">
-            <label for="speed">Playback speed</label>
-            <select id="speed">
-              {% for rate in (1, 2, 4, 8) %}
-                <option value="{{ rate }}"{% if rate == 2 %} selected{% endif %}>{{ rate }}×</option>
+            <div class="step-controls" role="group" aria-label="Seek playback">
+              <button type="button" class="button" data-seek="start" aria-label="Skip to start" title="Skip to start">|‹</button>
+              <button type="button" class="button" data-seek="-10" aria-label="Back 10 steps" title="Back 10 steps">−10</button>
+              <button type="button" class="button" data-seek="-1" aria-label="Back 1 step" title="Back 1 step">−1</button>
+              <button type="button" class="button" data-seek="1" aria-label="Forward 1 step" title="Forward 1 step">+1</button>
+              <button type="button" class="button" data-seek="10" aria-label="Forward 10 steps" title="Forward 10 steps">+10</button>
+              <button type="button" class="button" data-seek="end" aria-label="Skip to end" title="Skip to end">›|</button>
+            </div>
+            <input type="range" id="timeline" min="1" max="{{ initial.trace.steps|length }}" value="1" aria-label="Playback timeline">
+            <div class="playback-settings">
+              <form id="step-form">
+                <label class="step-count">
+                  <input type="number" inputmode="numeric" id="step-number" min="1" max="{{ initial.trace.steps|length }}" required value="1" aria-label="Go to step">
+                  <span aria-hidden="true">/</span>
+                  <span id="step-total">{{ initial.trace.steps|length }}</span>
+                </label>
+              </form>
+              <div class="speed-control">
+                <label for="speed">Speed</label>
+                <input type="range" id="speed" min="0.5" max="4" step="0.05" value="1" aria-label="Playback speed" aria-valuetext="1×">
+                <output for="speed" id="speed-value">1×</output>
+              </div>
+            </div>
+            <div class="speed-presets" role="group" aria-label="Playback speed presets">
+              {% for rate in (0.5, 1, 2, 4) %}
+                <button type="button" class="button" data-speed="{{ rate }}" aria-pressed="{{ 'true' if rate == 1 else 'false' }}">{{ rate }}×</button>
               {% endfor %}
-            </select>
+            </div>
           </div>
-          <dl class="stats">
+          <dl class="stats playback-stats">
             <div><dt>Unique squares visited</dt><dd id="explored">0</dd></div>
             <div><dt>Moves</dt><dd id="moves">—</dd></div>
             <div><dt>Shortest route</dt><dd id="shortest-moves">—</dd></div>
             <div><dt>Efficiency</dt><dd id="efficiency">—</dd></div>
-            <div><dt>Path stretch</dt><dd id="path-stretch">—</dd></div>
             <div><dt>Compute time</dt><dd id="compute-time">—</dd></div>
           </dl>
           <div class="action-scores" id="action-scores" hidden>
@@ -74,41 +123,13 @@
             </dl>
           </div>
           <div class="action-scores" id="neuron-activity" hidden>
-            <p>Mean absolute neuron activity</p>
-            <dl class="stats">
-              {% for cell_type in cell_types %}
-                <div><dt>{{ cell_type }}</dt><dd data-cell-type="{{ loop.index0 }}">—</dd></div>
-              {% endfor %}
-            </dl>
+            <p id="activity-heading">Mean absolute neuron activity</p>
+            <dl class="stats" aria-labelledby="activity-heading"></dl>
           </div>
         </section>
 
-        <section class="panel control-panel settings-panel" aria-labelledby="settings-heading">
-          <h2 id="settings-heading">Maze settings</h2>
-          <form class="seed-form" id="seed-form">
-            <label for="seed">Seed</label>
-            <div class="seed-controls">
-              <input type="number" inputmode="numeric" id="seed" min="0" max="{{ max_seed }}" required value="{{ initial.settings.seed }}">
-              <button type="submit" class="button">Load</button>
-            </div>
-          </form>
-          <div class="maze-options">
-            <div class="size-control">
-              <label for="size">Size</label>
-              <select id="size">
-                {% for size in sizes %}
-                  <option value="{{ size }}"{% if size == initial.settings.size %} selected{% endif %}>{{ size }} × {{ size }}</option>
-                {% endfor %}
-              </select>
-            </div>
-            <label class="loop-option">
-              <input type="checkbox" id="loops"{% if initial.settings.loops %} checked{% endif %}>
-              Allow loops
-            </label>
-          </div>
-        </section>
       </div>
     </main>
-    <script type="application/json" id="initial-simulation">{{ {'result': initial, 'algorithms': algorithms, 'url': url_for('simulation')} | tojson }}</script>
+    <script type="application/json" id="initial-simulation">{{ {'result': initial, 'sizes': sizes, 'url': url_for('simulation')} | tojson }}</script>
   </body>
 </html>

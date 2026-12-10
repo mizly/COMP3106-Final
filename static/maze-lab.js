@@ -1,27 +1,36 @@
 const initial = JSON.parse(document.getElementById("initial-simulation").textContent);
 const board = document.getElementById("maze-board");
 const statusElement = document.getElementById("status");
-const description = document.getElementById("algorithm-description");
 const play = document.getElementById("play");
 const playLabel = document.getElementById("play-label");
 const playIcon = play.firstElementChild;
-const step = document.getElementById("step");
-const reset = document.getElementById("reset");
+const timeline = document.getElementById("timeline");
+const stepNumber = document.getElementById("step-number");
+const stepTotal = document.getElementById("step-total");
+const seekButtons = [...document.querySelectorAll("[data-seek]")];
 const speed = document.getElementById("speed");
+const speedValue = document.getElementById("speed-value");
+const speedPresets = [...document.querySelectorAll("[data-speed]")];
 const exploredCount = document.getElementById("explored");
 const metricsFields = {
   moves: document.getElementById("moves"),
   shortest: document.getElementById("shortest-moves"),
   efficiency: document.getElementById("efficiency"),
-  stretch: document.getElementById("path-stretch"),
   time: document.getElementById("compute-time"),
 };
 const actionScores = document.getElementById("action-scores");
 const actionScoresLabel = document.getElementById("action-scores-label");
 const actionValues = [...actionScores.querySelectorAll("[data-action]")];
 const neuronActivity = document.getElementById("neuron-activity");
-const activityValues = [...neuronActivity.querySelectorAll("[data-cell-type]")];
+const activityList = neuronActivity.querySelector("dl");
+let activityLabels;
+let activityValues = [];
+const sizeEditor = document.getElementById("size-editor");
+const sizeField = document.getElementById("size");
+const sizeSlider = document.getElementById("size-slider");
+const seedEditor = document.getElementById("seed-editor");
 const seedField = document.getElementById("seed");
+const editors = [sizeEditor, seedEditor];
 
 let result = initial.result;
 let settings = result.settings;
@@ -31,9 +40,22 @@ let pending = null;
 let failed = false;
 let cells = [];
 
-function frameCount() {
-  const { trace } = result;
-  return trace.steps.length;
+function lastStep() {
+  return result.trace.steps.length - 1;
+}
+
+function closeEditor(editor) {
+  editor.open = false;
+  editor.firstElementChild.focus();
+}
+
+function syncSizeControls(size) {
+  const nearest = initial.sizes.reduce((closest, preset, index) =>
+    Math.abs(preset - size) < Math.abs(initial.sizes[closest] - size) ? index : closest, 0);
+  const preset = initial.sizes[nearest];
+  sizeField.value = size;
+  sizeSlider.value = nearest;
+  sizeSlider.setAttribute("aria-valuetext", `${preset} by ${preset}`);
 }
 
 function renderBoard() {
@@ -52,9 +74,9 @@ function renderBoard() {
 
 function renderPlayback() {
   const { maze, trace, metrics } = result;
-  const explored = new Set(trace.steps.slice(0, cursor));
-  const current = trace.steps[cursor - 1];
-  const atEnd = cursor === frameCount();
+  const explored = new Set(trace.steps.slice(0, cursor + 1));
+  const current = trace.steps[cursor];
+  const atEnd = cursor === lastStep();
   const playing = timer !== null;
   const complete = !pending && !failed && atEnd;
   const path = new Set(complete ? trace.path : []);
@@ -92,14 +114,13 @@ function renderPlayback() {
   playLabel.textContent = buttonLabel;
   playIcon.className = playing ? "pause-icon" : "play-icon";
   exploredCount.textContent = explored.size;
-  metricsFields.moves.textContent = Math.max(0, cursor - 1);
+  metricsFields.moves.textContent = cursor;
   metricsFields.shortest.textContent = complete ? (metrics.shortest_moves ?? "—") : "—";
   metricsFields.efficiency.textContent = complete ? metrics.efficiency.toFixed(3) : "—";
-  metricsFields.stretch.textContent = complete && metrics.path_stretch !== null ? `${metrics.path_stretch.toFixed(2)}×` : "—";
   metricsFields.time.textContent = complete ? `${metrics.test_ms.toFixed(2)} ms` : "—";
 
   actionScores.hidden = !trace.decisions || Boolean(pending) || failed;
-  const decision = trace.decisions?.[cursor - 2];
+  const decision = trace.decisions?.[cursor - 1];
   if (!actionScores.hidden) {
     if (decision?.markers) {
       actionScoresLabel.textContent = decision.explored
@@ -119,13 +140,38 @@ function renderPlayback() {
   }
   neuronActivity.hidden = !trace.activity_labels || Boolean(pending) || failed;
   if (!neuronActivity.hidden) {
+    if (activityLabels !== trace.activity_labels) {
+      activityLabels = trace.activity_labels;
+      activityValues = activityLabels.map((label) => {
+        const item = document.createElement("div");
+        const term = document.createElement("dt");
+        const value = document.createElement("dd");
+        term.textContent = label;
+        item.append(term, value);
+        return value;
+      });
+      activityList.replaceChildren(...activityValues.map((value) => value.parentElement));
+    }
     activityValues.forEach((element, index) => {
-      element.textContent = decision?.activity[index]?.toFixed(3) ?? "—";
+      element.textContent = decision?.activity?.[index]?.toFixed(3) ?? "—";
     });
   }
   play.disabled = Boolean(pending);
-  step.disabled = Boolean(pending) || failed || atEnd || playing;
-  reset.disabled = Boolean(pending) || failed || (!playing && cursor === 0);
+  const seekDisabled = Boolean(pending) || failed;
+  const total = lastStep() + 1;
+  timeline.disabled = seekDisabled;
+  timeline.max = total;
+  timeline.value = cursor + 1;
+  timeline.setAttribute("aria-valuetext", `Step ${cursor + 1} of ${total}`);
+  stepNumber.disabled = seekDisabled;
+  stepNumber.max = total;
+  stepNumber.value = cursor + 1;
+  if (stepTotal.textContent !== String(total)) stepTotal.textContent = total;
+  seekButtons.forEach((button) => {
+    const direction = button.dataset.seek;
+    const backwards = direction === "start" || Number(direction) < 0;
+    button.disabled = seekDisabled || (backwards ? cursor === 0 : atEnd);
+  });
 }
 
 function stopPlayback() {
@@ -134,13 +180,32 @@ function stopPlayback() {
 }
 
 function advance() {
-  cursor = Math.min(cursor + 1, frameCount());
-  if (cursor === frameCount()) stopPlayback();
+  cursor = Math.min(cursor + 1, lastStep());
+  if (cursor === lastStep()) stopPlayback();
   renderPlayback();
 }
 
 function startPlayback() {
-  timer = window.setInterval(advance, 48 / Number(speed.value));
+  timer = window.setInterval(advance, 24 / Number(speed.value));
+}
+
+function seekTo(step) {
+  stopPlayback();
+  cursor = Math.max(0, Math.min(step, lastStep()));
+  renderPlayback();
+}
+
+function setSpeed(rate) {
+  speed.value = rate;
+  speedValue.value = `${rate}×`;
+  speed.setAttribute("aria-valuetext", speedValue.value);
+  speedPresets.forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.speed === rate));
+  });
+  if (timer !== null) {
+    stopPlayback();
+    startPlayback();
+  }
 }
 
 async function loadSimulation(changes) {
@@ -151,7 +216,6 @@ async function loadSimulation(changes) {
   failed = false;
   stopPlayback();
   cursor = 0;
-  description.textContent = initial.algorithms[settings.algorithm][1];
   renderPlayback();
 
   try {
@@ -173,6 +237,32 @@ async function loadSimulation(changes) {
   }
 }
 
+document.addEventListener("click", (event) => {
+  editors.forEach((editor) => {
+    if (!editor.contains(event.target)) editor.open = false;
+  });
+});
+
+editors.forEach((editor) => {
+  editor.addEventListener("keydown", (event) => {
+    if (editor.open && event.key === "Escape") {
+      event.preventDefault();
+      closeEditor(editor);
+    }
+  });
+});
+
+sizeEditor.addEventListener("toggle", () => {
+  if (sizeEditor.open) syncSizeControls(settings.size);
+});
+
+seedEditor.addEventListener("toggle", () => {
+  if (!seedEditor.open) return;
+  seedField.value = settings.seed;
+  seedField.focus();
+  seedField.select();
+});
+
 document.getElementById("new-maze").addEventListener("click", () => {
   let seed = window.crypto.getRandomValues(new Uint32Array(1))[0];
   if (seed === settings.seed) seed = (seed + 1) >>> 0;
@@ -183,12 +273,22 @@ document.getElementById("new-maze").addEventListener("click", () => {
 document.getElementById("seed-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const seed = seedField.valueAsNumber;
-  seedField.value = seed;
-  loadSimulation({ seed });
+  closeEditor(seedEditor);
+  if (seed !== settings.seed || failed) loadSimulation({ seed });
 });
 
-document.getElementById("size").addEventListener("change", (event) => {
-  loadSimulation({ size: Number(event.target.value) });
+sizeSlider.addEventListener("input", () => {
+  const size = initial.sizes[sizeSlider.valueAsNumber];
+  syncSizeControls(size);
+  if (size !== settings.size || failed) loadSimulation({ size });
+});
+
+document.getElementById("size-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const size = sizeField.valueAsNumber;
+  syncSizeControls(size);
+  closeEditor(sizeEditor);
+  if (size !== settings.size || failed) loadSimulation({ size });
 });
 
 document.getElementById("loops").addEventListener("change", (event) => {
@@ -207,24 +307,49 @@ play.addEventListener("click", () => {
   if (timer !== null) {
     stopPlayback();
   } else {
-    if (cursor === frameCount()) cursor = 0;
+    if (cursor === lastStep()) cursor = 0;
     startPlayback();
   }
   renderPlayback();
 });
 
-step.addEventListener("click", advance);
-reset.addEventListener("click", () => {
-  stopPlayback();
-  cursor = 0;
-  renderPlayback();
-});
-speed.addEventListener("change", () => {
-  if (timer !== null) {
-    stopPlayback();
-    startPlayback();
-  }
+seekButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const direction = button.dataset.seek;
+    if (direction === "start") seekTo(0);
+    else if (direction === "end") seekTo(lastStep());
+    else seekTo(cursor + Number(direction));
+  });
 });
 
+timeline.addEventListener("input", () => {
+  seekTo(timeline.valueAsNumber - 1);
+});
+
+stepNumber.addEventListener("focus", () => {
+  if (timer !== null) seekTo(cursor);
+  stepNumber.select();
+});
+
+stepNumber.addEventListener("blur", () => {
+  stepNumber.value = cursor + 1;
+});
+
+stepNumber.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") stepNumber.blur();
+});
+
+document.getElementById("step-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  seekTo(stepNumber.valueAsNumber - 1);
+  stepNumber.select();
+});
+
+speed.addEventListener("input", () => setSpeed(speed.value));
+speedPresets.forEach((button) => {
+  button.addEventListener("click", () => setSpeed(button.dataset.speed));
+});
+
+syncSizeControls(settings.size);
 renderBoard();
 renderPlayback();

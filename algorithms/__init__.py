@@ -7,7 +7,7 @@ EXPLORATION_BASELINES = {
 }
 ALGORITHMS = {
     name: (strategy.LABEL, strategy.DESCRIPTION)
-    for name, strategy in STRATEGIES.items()
+    for name, strategy in STRATEGIES.items() if name not in fly.ALGORITHMS
 }
 ALGORITHMS.update({
     "monte_carlo": (monte_carlo.LABEL, monte_carlo.DESCRIPTION),
