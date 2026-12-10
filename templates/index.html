@@ -79,12 +79,21 @@
               <span class="play-icon" aria-hidden="true"></span><span id="play-label">Run agent</span>
             </button>
             <div class="step-controls" role="group" aria-label="Seek playback">
-              <button type="button" class="button" data-seek="start" aria-label="Skip to start" title="Skip to start">|‹</button>
+              <!-- Font Awesome Free 6.7.2 by Fonticons, Inc. https://fontawesome.com/license/free (CC BY 4.0) -->
+              <button type="button" class="button" data-seek="start" aria-label="Skip to start" title="Skip to start">
+                <svg width="10" height="16" viewBox="0 0 320 512" fill="currentColor" aria-hidden="true" focusable="false">
+                  <path d="M267.5 440.6c9.5 7.9 22.8 9.7 34.1 4.4s18.4-16.6 18.4-29l0-320c0-12.4-7.2-23.7-18.4-29s-24.5-3.6-34.1 4.4l-192 160L64 241 64 96c0-17.7-14.3-32-32-32S0 78.3 0 96L0 416c0 17.7 14.3 32 32 32s32-14.3 32-32l0-145 11.5 9.6 192 160z"/>
+                </svg>
+              </button>
               <button type="button" class="button" data-seek="-10" aria-label="Back 10 steps" title="Back 10 steps">−10</button>
               <button type="button" class="button" data-seek="-1" aria-label="Back 1 step" title="Back 1 step">−1</button>
               <button type="button" class="button" data-seek="1" aria-label="Forward 1 step" title="Forward 1 step">+1</button>
               <button type="button" class="button" data-seek="10" aria-label="Forward 10 steps" title="Forward 10 steps">+10</button>
-              <button type="button" class="button" data-seek="end" aria-label="Skip to end" title="Skip to end">›|</button>
+              <button type="button" class="button" data-seek="end" aria-label="Skip to end" title="Skip to end">
+                <svg width="10" height="16" viewBox="0 0 320 512" fill="currentColor" aria-hidden="true" focusable="false">
+                  <path d="M52.5 440.6c-9.5 7.9-22.8 9.7-34.1 4.4S0 428.4 0 416L0 96C0 83.6 7.2 72.3 18.4 67s24.5-3.6 34.1 4.4l192 160L256 241l0-145c0-17.7 14.3-32 32-32s32 14.3 32 32l0 320c0 17.7-14.3 32-32 32s-32-14.3-32-32l0-145-11.5 9.6-192 160z"/>
+                </svg>
+              </button>
             </div>
             <input type="range" id="timeline" min="1" max="{{ initial.trace.steps|length }}" value="1" aria-label="Playback timeline">
             <div class="playback-settings">

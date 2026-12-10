@@ -321,6 +321,7 @@ input[type="range"] { display: block; width: 100%; margin: 0; accent-color: var(
 }
 
 .step-controls { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.step-controls svg { display: block; margin: auto; }
 .speed-presets { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .step-controls .button, .speed-presets .button { min-height: 34px; padding: 0; font-variant-numeric: tabular-nums; }
 .speed-presets button[aria-pressed="true"] { border-color: var(--accent); background: #dce9dd; color: #204f3c; }
