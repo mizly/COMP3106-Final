@@ -1,11 +1,14 @@
 """Project performance measures for an individual maze and a maze split."""
 
 from collections import deque
+from math import log
 from statistics import mean
 from time import perf_counter_ns
 
 from algorithms._shared import neighbors
 from simulation import simulate
+
+EFFICIENCY_METRIC = "1 / (1 + ln(moves / shortest_moves)) for success; 0 for failure"
 
 
 def shortest_moves(maze):
@@ -23,13 +26,21 @@ def shortest_moves(maze):
     return None
 
 
+def route_efficiency(success, moves, shortest):
+    if not success:
+        return 0.0
+    if moves == 0:
+        return 1.0
+    return 1 / (1 + log(moves / shortest))
+
+
 def measure(trace, optimum, elapsed_ns):
     success = bool(trace["path"])
     steps = trace["steps"]
     moves = max(0, len(steps) - 1)
     return {
         "success": success,
-        "efficiency": (optimum / moves if moves else 1.0) if success else 0.0,
+        "efficiency": route_efficiency(success, moves, optimum),
         "path_stretch": ((moves / optimum) if optimum else 1.0) if success else None,
         "moves": moves,
         "revisit_rate": (len(steps) - len(set(steps))) / max(1, moves),

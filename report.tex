@@ -178,7 +178,7 @@ The main experiment trained the 260-neuron circuit with marker preference on all
 The comparison uses six matched training seeds. For each seed, the original circuit and its degree-preserving rewire share the input projection, initial readout, maze splits, and sequence of candidate batches. We generate one rewired graph per training seed and train and select the two policies separately. Both walking baselines run on the same held-out mazes.
 
 \subsection{Metrics and paired analysis}
-For a successful episode, route efficiency is $d^*/L$, where $L$ counts every step, including revisits and backtracking. An unsuccessful run scores zero. The metric uses breadth-first search on the complete layout after the episode to obtain $d^*$, the shortest possible path length. Completion rate reports how often a policy found the exit, and mean moves includes all runs. Together these measures describe how often a policy succeeds and the cost it incurs searching.
+For a successful episode, logarithmic route efficiency is $1/(1+\ln(L/d^*))$, where $L$ counts every move, including revisits and backtracking. Breadth-first search on the complete layout gives the shortest possible path length $d^*$. A shortest-path run scores one and an unsuccessful run scores zero. The logarithm reduces the penalty for each additional move as routes get longer. We compute the score for each episode before averaging across layouts. Completion rate reports how often a policy found the exit, and mean moves includes all runs.
 
     Our goal is to find out: \textbf{does the original fly wiring tend to navigate more efficiently than the degree-preserving rewired control?} For each training seed (0–5), we evaluate the original and rewired policies on the same 550 held-out layouts. Within each maze size, we average the original-minus-rewired differences, then give each size equal weight. This yields one paired difference per seed. We report the mean of the six differences and use a two-sided exact sign test to assess whether either wiring wins more consistently. Assuming both wirings are equally likely to win, the p-value is the probability of observing a split at least as uneven as the one we observe, in either direction.
 \section{Results}
@@ -192,7 +192,7 @@ In the goal-informed pilot, marker preference increased original-circuit complet
 \label{fig:scent}
 \end{figure}
 
-In the early hidden-exit benchmark, validation selected learning rates of 0.001 for Monte Carlo and 0.0003 for Q-learning, with a final exploration probability of 0.15 for both. Giving Q-learning an exploration rule increased completion from 26.0\% to 60.0\%, while efficiency changed from 0.163 to 0.155 (Table~\ref{tab:early}).
+In the early hidden-exit benchmark, validation selected learning rates of 0.001 for Monte Carlo and 0.0003 for Q-learning, with a final exploration probability of 0.15 for both. Giving Q-learning an exploration rule increased completion from 26.0\% to 60.0\% and mean logarithmic route efficiency from 0.180 to 0.253 (Table~\ref{tab:early}).
 
 \begin{table}[H]
 \centering
@@ -202,22 +202,22 @@ In the early hidden-exit benchmark, validation selected learning rates of 0.001 
 \begin{tabularx}{0.84\linewidth}{@{}Yrrr@{}}
 \toprule
 Method & Success (\%) & Moves & Route efficiency\\\midrule
-DFS walker & 100.0 & 128.5 & 0.571\\
-Monte Carlo & 81.7 & 258.1 & 0.457\\
-Q-learning & 26.0 & 627.0 & 0.163\\
-Q-learning + explore & 60.0 & 468.0 & 0.155\\
-Scent only & 100.0 & 154.9 & 0.532\\
-Original, markers off & 11.3 & 730.8 & 0.089\\
-Original, markers on & 99.7 & 143.0 & 0.581\\
-Rewired, markers on & 99.7 & 157.8 & 0.516\\
+DFS walker & 100.0 & 128.5 & 0.659\\
+Monte Carlo & 81.7 & 258.1 & 0.529\\
+Q-learning & 26.0 & 627.0 & 0.180\\
+Q-learning + explore & 60.0 & 468.0 & 0.253\\
+Scent only & 100.0 & 154.9 & 0.629\\
+Original, markers off & 11.3 & 730.8 & 0.093\\
+Original, markers on & 99.7 & 143.0 & 0.667\\
+Rewired, markers on & 99.7 & 157.8 & 0.615\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-The scent-only policy and DFS walker found every \maze{21} exit. With marker preference enabled, the original network had a mean efficiency of 0.581 to the rewire's 0.516 on that size. Across the held-out \maze{11}, \maze{15}, and \maze{21} mazes, the original was ahead in five of six pairs by 0.037 on average ($p=0.219$).
+The scent-only policy and DFS walker found every \maze{21} exit. With marker preference enabled, the original network had a mean efficiency of 0.667 to the rewire's 0.615 on that size. Across the held-out \maze{11}, \maze{15}, and \maze{21} mazes, the original was ahead in five of six pairs by 0.030 on average ($p=0.219$).
 
 \subsection{Transfer and circuit selection}
-In the small-maze training protocol, the original circuit had a positive mean gap over the rewire across the larger sizes (Figure~\ref{fig:transfer}). The gap grew by 0.020 from \maze{31} to \maze{51} ($p=0.219$). In the extension, it fell from 0.026 at \maze{61} to 0.016 at \maze{101} ($p=0.688$ for the change). The paired differences varied across sizes, giving little evidence of a widening gap.
+In the small-maze training protocol, the original circuit had a positive mean gap over the rewire across the larger sizes (Figure~\ref{fig:transfer}). The gap grew by 0.015 from \maze{31} to \maze{51}, an increase in all six matched pairs ($p=0.031$). In the extension, it fell from 0.017 at \maze{61} to 0.008 at \maze{101} ($p=0.688$ for the change). The gap did not widen consistently across the full range of sizes.
 
 \begin{figure}[H]
 \centering
@@ -226,10 +226,10 @@ In the small-maze training protocol, the original circuit had a positive mean ga
 \label{fig:transfer}
 \end{figure}
 
-In the circuit-selection pilot, original route efficiency was 0.456 for the compass circuit, 0.448 with PFL3, and 0.478 with PFL3 and FC2. The full circuit was ahead of the smaller one in four of six matched seeds ($p=0.688$). We used the full circuit for joint-size training to include the steering-related populations. This pilot varied both the populations and the number of units.
+In the circuit-selection pilot, original route efficiency was 0.564 for the compass circuit, 0.557 with PFL3, and 0.580 with PFL3 and FC2. The full circuit was ahead of the smaller one in four of six matched seeds ($p=0.688$). We used the full circuit for joint-size training to include the steering-related populations. This pilot varied both the populations and the number of units.
 
 \subsection{Joint training and wiring comparison}
-The original circuit completed slightly more mazes than its degree-preserving rewire, while the rewire averaged slightly higher route efficiency (Table~\ref{tab:joint}). The original-minus-rewire efficiency difference was $-0.005$, with a paired sample standard deviation of 0.013. The original was ahead in two of six pairs ($p=0.688$). The difference also changed sign across sizes (Figure~\ref{fig:joint}). The DFS walker had the highest pooled route efficiency.
+The original circuit completed slightly more mazes than its degree-preserving rewire, while their pooled route efficiencies both rounded to 0.532 (Table~\ref{tab:joint}). The original-minus-rewire efficiency difference was $-0.0009$, with a paired sample standard deviation of 0.013. Each wiring won three of the six pairs ($p=1.000$). The difference also changed sign across sizes (Figure~\ref{fig:joint}). The DFS walker had the highest pooled route efficiency.
 
 \begin{table}[H]
 \centering
@@ -239,10 +239,10 @@ The original circuit completed slightly more mazes than its degree-preserving re
 \begin{tabularx}{0.84\linewidth}{@{}Yrrr@{}}
 \toprule
 Method & Success (\%) & Moves & Route efficiency\\\midrule
-DFS walker & 100.0 & 1,301.7 & 0.469\\
-Original FlyWire & 96.1 & 2,313.3 & 0.426\\
-Degree-preserving rewire & 94.9 & 2,481.7 & 0.431\\
-Scent only & 98.4 & 1,905.7 & 0.416\\
+DFS walker & 100.0 & 1,301.7 & 0.573\\
+Original FlyWire & 96.1 & 2,313.3 & 0.532\\
+Degree-preserving rewire & 94.9 & 2,481.7 & 0.532\\
+Scent only & 98.4 & 1,905.7 & 0.529\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -257,12 +257,12 @@ Scent only & 98.4 & 1,905.7 & 0.416\\
 \section{Discussion}
 Marker preference supplied much of the exploration in these mazes. The scent-only baseline shows what the visit rule can do without a learned ranking. With markers enabled, the recurrent output influences decisions among equally marked destinations. This limits the opportunities for wiring differences to change the route. The DFS walker has more explicit exploration memory than the learned policies and gives a systematic-search reference.
 
-The small original-wiring edge in the early benchmark and the slight reversal under joint-size training leave the topology hypothesis unresolved. Each estimate describes a specific combination of circuit, training sizes, and movement rule. With six matched seeds, the sign test has limited ability to distinguish small or variable effects.
+The early benchmark favored the original wiring on average, while the joint-size experiment produced nearly identical pooled scores. The topology hypothesis remains unresolved. Each estimate describes a specific combination of circuit, training sizes, and movement rule. With six matched seeds, the sign test has limited ability to distinguish small or variable effects.
 
 The hypothesis applies to one extracted graph and a simplified controller. Positive recurrent weights omit inhibitory effects, and the random projection abstracts the physiological inputs to each population. Testing additional rewires per training seed could distinguish variation due to the graph from variation due to training. Matching recurrent input scale would help isolate the effect of changing connection partners.
 
 \section{Implementation and reproduction}
-The Flask app replays physical move traces and shows move scores, visit counts, and activity by cell type. The benchmark records maze seeds, exits, loop flags, checkpoint curves, and wiring seeds. The archived results in \texttt{reports/} support the tables and plots and include the earlier goal-informed pilot. The repository README gives the current hidden-exit benchmark commands. \href{https://github.com/mizly/COMP3106-Final}{FlyMaze repository.}
+The Flask app replays physical move traces and shows move scores, visit counts, and activity by cell type. The benchmark records maze seeds, exits, loop flags, checkpoint curves, and wiring seeds. The archived results in \texttt{reports/} support the tables and plots and include the earlier goal-informed pilot. The repository README gives the current hidden-exit benchmark commands. To reproduce the logarithmic scores and figures from archived episodes, run \texttt{python -m reports.rescore\_efficiency} with Matplotlib installed. \href{https://github.com/mizly/COMP3106-Final}{FlyMaze repository.}
 
 To reproduce Figure~\ref{fig:exploration-loops} in the app, set the size to \maze{21} and enable \emph{Allow loops}. Select Q-learning with seed 67 and seek to steps 104 and 105, or select Monte Carlo with seed 6 and seek to steps 221 through 233. Select \emph{Q-learning + explore} to replay the first comparison. From the repository root, run \texttt{python -m reports.plot\_exploration\_loops} with the app environment and Matplotlib installed to regenerate the vector PDF and SVG. The script also applies the count-based rule to the shipped Monte Carlo weights for the second comparison.
 

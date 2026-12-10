@@ -6,8 +6,8 @@ seeded exit is sampled from all open squares except the start. Learned policies
 see adjacent walls, their previous move and neighboring visit counts. They
 discover the exit by stepping onto it. The DFS walker builds its search tree
 from adjacent open squares as it moves and physically backtracks along tree
-edges. Route efficiency divides the shortest possible route by all moves taken,
-including backtracks, and scores an unsuccessful run as zero.
+edges. For a successful run, route efficiency is `1 / (1 + ln(moves / shortest_moves))`.
+Moves include revisits and backtracks, and an unsuccessful run scores zero.
 The size slider has presets for 11×11 and 15×15, plus 21×21 through 101×101 in steps of 10.
 Enter any whole-number size from 11 to 101 to use a custom square maze.
 The simulator offers DFS walker, Q-learning, Q-learning + explore, Monte Carlo,

@@ -5,7 +5,7 @@ from algorithms import ALGORITHMS, fly
 from algorithms.local import FEATURE_COUNT, LocalMaze
 from app import app
 from benchmark import SCALING_SPLITS, maze_splits, select_checkpoint
-from metrics import timed_simulation
+from metrics import route_efficiency, timed_simulation
 from simulation import LARGER_MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate
 
 
@@ -126,8 +126,14 @@ class HiddenExitTest(unittest.TestCase):
         self.assertTrue(metrics["success"])
         self.assertEqual(metrics["moves"], 5)
         self.assertEqual(metrics["shortest_moves"], 1)
-        self.assertEqual(metrics["efficiency"], 0.2)
+        self.assertAlmostEqual(metrics["efficiency"], 0.3832242933)
         self.assertEqual(metrics["revisit_rate"], 0.4)
+
+    def test_log_efficiency_keeps_endpoints_and_softens_long_detours(self):
+        self.assertEqual(route_efficiency(False, 1000, 1), 0.0)
+        self.assertEqual(route_efficiency(True, 0, 0), 1.0)
+        self.assertEqual(route_efficiency(True, 30, 30), 1.0)
+        self.assertAlmostEqual(route_efficiency(True, 1000, 1), 0.1264581369)
 
     def test_larger_layouts_are_separate_from_training_and_validation(self):
         splits = maze_splits(73107, mazes_per_size=250)

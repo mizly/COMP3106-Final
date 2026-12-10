@@ -15,7 +15,7 @@ from time import perf_counter
 
 from algorithms import EXPLORATION_BASELINES, LEARNERS, fly
 from algorithms.local import LocalMaze
-from metrics import summarize, timed_simulation
+from metrics import EFFICIENCY_METRIC, summarize, timed_simulation
 from simulation import LARGER_MAZE_SIZES, MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate
 from training import train_fly_evolution, train_rl
 
@@ -326,6 +326,7 @@ def run(args):
         splits = {name: rows for name, rows in splits.items() if name in ("training", "validation", *test_splits)}
     environments = [LocalMaze(maze) for _, maze in splits["training"]]
     report = {
+        "efficiency_metric": EFFICIENCY_METRIC,
         "platform": platform.platform(),
         "processor": platform.processor() or os.environ.get("PROCESSOR_IDENTIFIER"),
         "python": platform.python_version(),
