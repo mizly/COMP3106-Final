@@ -206,7 +206,12 @@ function renderPlayback() {
   actionScores.hidden = !trace.decisions || Boolean(pending) || failed;
   const decision = trace.decisions?.[cursor - 1];
   if (!actionScores.hidden) {
-    if (decision?.markers) {
+    const scentOnly = result.settings.algorithm === "marker_only";
+    if (scentOnly) {
+      let reason = "waiting for the first move";
+      if (decision) reason = decision.tied ? "fewest visits, tie broken at random" : "fewest visits";
+      actionScoresLabel.textContent = `Last move · ${reason}`;
+    } else if (decision?.markers) {
       actionScoresLabel.textContent = decision.explored
         ? "Last move scores · favored a less-visited square"
         : "Last move scores and destination visits";
@@ -214,11 +219,13 @@ function renderPlayback() {
       actionScoresLabel.textContent = decision?.explored ? "Last move scores · tried a less-used direction" : "Last move scores";
     }
     actionValues.forEach((element, action) => {
-      const value = decision?.values[action];
+      const value = decision?.values?.[action];
       const visits = decision?.markers?.[action];
-      const mark = visits == null ? "" : ` · ${visits} ${visits === 1 ? "visit" : "visits"}`;
+      const count = visits == null ? "" : `${visits} ${visits === 1 ? "visit" : "visits"}`;
       const selected = decision?.action === action;
-      element.textContent = value == null ? "—" : `${value.toFixed(3)}${mark}${selected ? " ✓" : ""}`;
+      let label = value == null ? (scentOnly && decision ? "Wall" : "—") : value.toFixed(3);
+      if (count) label = value == null ? count : `${label} · ${count}`;
+      element.textContent = `${label}${selected ? " ✓" : ""}`;
       element.dataset.selected = String(selected);
     });
   }

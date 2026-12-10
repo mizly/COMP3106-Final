@@ -19,7 +19,7 @@ def run_simulation(settings):
     weights = web_models()[learner]["weights"] if learned else None
     trace, metrics = timed_simulation(
         maze, algorithm, seed=settings["seed"], weights=weights,
-        utilities=learned or algorithm in fly.ALGORITHMS,
+        utilities=learned or algorithm in fly.ALGORITHMS or algorithm == "marker_only",
     )
     return {
         "settings": settings,

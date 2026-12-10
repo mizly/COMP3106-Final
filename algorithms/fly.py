@@ -11,12 +11,15 @@ import numpy as np
 
 from .local import ACTION_COUNT, FEATURE_COUNT, LocalMaze, least_visited, rollout
 
-LABEL = "Fly"
+LABEL = "Original fly (markers on)"
 DESCRIPTION = "A FlyWire recurrent policy that favors moves toward less-visited squares."
 ALGORITHMS = {
     "fly": (LABEL, DESCRIPTION),
-    "fly_rewired": ("Rewired fly", "A degree-preserving rewired circuit with the same visit markers."),
+    "fly_rewired": ("Rewired fly (markers on)", "A degree-preserving rewired circuit with the same visit markers."),
+    "fly_no_markers": ("Original fly (markers off)", "The original circuit scores every legal move without a visit preference."),
+    "fly_rewired_no_markers": ("Rewired fly (markers off)", "The rewired circuit scores every legal move without a visit preference."),
 }
+_MARKERS_OFF_CHECKPOINTS = {"fly_no_markers": "fly", "fly_rewired_no_markers": "fly_rewired"}
 
 _ROOT = Path(__file__).resolve().parent.parent
 _DATA_DIR = _ROOT / "flyData"
@@ -224,6 +227,9 @@ def save_models(path, models):
 
 @lru_cache(maxsize=len(ALGORITHMS))
 def web_policy(algorithm):
+    if algorithm in _MARKERS_OFF_CHECKPOINTS:
+        return replace(web_policy(_MARKERS_OFF_CHECKPOINTS[algorithm]), visit_markers=False)
+
     with np.load(MODEL_FILE, allow_pickle=False) as archive:
         labels = f"{algorithm}_activity_labels"
         return FlyPolicy(

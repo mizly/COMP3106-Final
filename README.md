@@ -11,7 +11,7 @@ including backtracks, and scores an unsuccessful run as zero.
 The size slider has presets for 11×11 and 15×15, plus 21×21 through 101×101 in steps of 10.
 Enter any whole-number size from 11 to 101 to use a custom square maze.
 The simulator offers DFS walker, Q-learning, Q-learning + explore, Monte Carlo,
-Fly, and Rewired fly.
+Scent only, and both the original and rewired fly with markers on or off.
 
 ## Run locally
 
@@ -33,12 +33,16 @@ define `LABEL`, `DESCRIPTION`, and `run(maze)` in a new module, then register
 the module in `STRATEGIES` in [algorithms/__init__.py](algorithms/__init__.py).
 The simulation calls the registered strategy's `run(maze)` directly.
 
-Fly and Rewired fly replay the validation-selected checkpoints in
-[fly_models.npz](fly_models.npz). The playback shows action scores, prior visits to each
-legal destination, and neuron activity by cell type. Each fly episode starts with a
-fresh recurrent state and a fresh set of visit markers.
-The shipped checkpoints use the 260-neuron steering circuit and its matched
-rewired control, selected on validation mazes in the joint-size experiment.
+Original fly and Rewired fly replay the validation-selected checkpoints in
+[fly_models.npz](fly_models.npz). These checkpoints use the 260-neuron steering
+circuit and its matched rewired control from the joint-size experiment. Each fly
+episode starts with a fresh recurrent state and visit counts. With markers on,
+the policy ranks moves to the least-visited neighbors and playback shows visit
+counts for all legal destinations. With markers off, the simulator reuses the
+same checkpoint and ranks all legal moves. The network still observes capped
+neighbor visit counts.
+Both variants show action scores and neuron activity by cell type. Scent only
+uses the least-visited rule with seeded random tie-breaking and no fly network.
 
 The maze uses zero-based cell indices in row-major order. A trace contains
 `steps` in playback order and a `path` from the start to the exit. The path

@@ -15,3 +15,4 @@ ALGORITHMS.update({
     "q_learning_explore": ("Q-learning + explore", "Q-learning uses local move counts to try less-used directions."),
 })
 ALGORITHMS.update(fly.ALGORITHMS)
+ALGORITHMS["marker_only"] = ("Scent only", "Moves to a least-visited neighbor and breaks ties at random.")

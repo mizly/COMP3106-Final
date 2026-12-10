@@ -1,24 +1,75 @@
 import unittest
 from unittest.mock import patch
 
-from algorithms import ALGORITHMS
+from algorithms import ALGORITHMS, fly
 from algorithms.local import FEATURE_COUNT, LocalMaze
 from app import app
 from benchmark import SCALING_SPLITS, maze_splits, select_checkpoint
 from metrics import timed_simulation
-from simulation import LARGER_MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze
+from simulation import LARGER_MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate
 
 
 class HiddenExitTest(unittest.TestCase):
-    def test_simulator_offers_six_agents(self):
-        expected = {"dfs_walk", "q_learning", "q_learning_explore", "monte_carlo", "fly", "fly_rewired"}
+    def test_simulator_offers_each_agent_in_the_picker_and_api(self):
+        expected = {
+            "dfs_walk", "q_learning", "q_learning_explore", "monte_carlo", "marker_only",
+            "fly", "fly_rewired", "fly_no_markers", "fly_rewired_no_markers",
+        }
         self.assertEqual(set(ALGORITHMS), expected)
         with app.test_client() as client:
+            picker = client.get("/").get_data(as_text=True)
             for algorithm in expected:
                 with self.subTest(algorithm=algorithm):
+                    self.assertIn(f'name="algorithm" value="{algorithm}"', picker)
                     response = client.get(f"/api/simulation?size=11&algorithm={algorithm}")
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.get_json()["settings"]["algorithm"], algorithm)
+
+    def test_scent_only_uses_seeded_least_visited_moves(self):
+        with app.test_client() as client:
+            url = "/api/simulation?size=21&seed=6&loops=true&algorithm=marker_only"
+            result = client.get(url).get_json()
+            trace = result["trace"]
+            self.assertEqual(client.get(url).get_json()["trace"], trace)
+        maze = LocalMaze(result["maze"])
+        visits = {maze.start: 1}
+        steps = trace["steps"]
+        decisions = trace["decisions"]
+        self.assertEqual(len(decisions), len(steps) - 1)
+        self.assertEqual(simulate(result["maze"], "marker_only", seed=6)["steps"], steps)
+        self.assertEqual({decision["tied"] for decision in decisions}, {False, True})
+        for current, destination, decision in zip(steps, steps[1:], decisions):
+            neighbors = dict(maze.options[current])
+            expected = [visits.get(neighbors[direction], 0) if direction in neighbors else None
+                        for direction in range(4)]
+            legal_counts = [count for count in expected if count is not None]
+            self.assertEqual(decision["markers"], expected)
+            self.assertEqual(neighbors[decision["action"]], destination)
+            self.assertEqual(expected[decision["action"]], min(legal_counts))
+            self.assertEqual(decision["tied"], legal_counts.count(min(legal_counts)) > 1)
+            visits[destination] = visits.get(destination, 0) + 1
+
+    def test_markers_off_replays_the_same_fly_checkpoint_without_filtering_moves(self):
+        with app.test_client() as client:
+            for algorithm in ("fly", "fly_rewired"):
+                with self.subTest(algorithm=algorithm):
+                    without_markers = f"{algorithm}_no_markers"
+                    marked = fly.web_policy(algorithm)
+                    unmarked = fly.web_policy(without_markers)
+                    self.assertTrue(marked.visit_markers)
+                    self.assertFalse(unmarked.visit_markers)
+                    self.assertIs(unmarked.recurrent, marked.recurrent)
+                    self.assertIs(unmarked.readout, marked.readout)
+
+                    url = "/api/simulation?size=21&seed=6&loops=true&algorithm="
+                    marked_trace = client.get(url + algorithm).get_json()["trace"]
+                    unmarked_trace = client.get(url + without_markers).get_json()["trace"]
+                    self.assertEqual(unmarked_trace["activity_labels"], marked_trace["activity_labels"])
+                    self.assertEqual(unmarked_trace["decisions"][0]["values"], marked_trace["decisions"][0]["values"])
+                    self.assertNotEqual(unmarked_trace["steps"], marked_trace["steps"])
+                    for decision in unmarked_trace["decisions"]:
+                        scores = [score for score in decision["values"] if score is not None]
+                        self.assertEqual(decision["values"][decision["action"]], max(scores))
 
     def test_joint_training_keeps_initial_score_without_selecting_it(self):
         with patch("benchmark.simulate", side_effect=[

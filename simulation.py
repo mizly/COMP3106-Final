@@ -5,7 +5,7 @@ from pathlib import Path
 from random import Random
 
 from algorithms import ALGORITHMS, EXPLORATION_BASELINES, LEARNERS, STRATEGIES, fly
-from algorithms.local import LocalMaze, least_visited, rollout, run_linear
+from algorithms.local import ACTION_COUNT, LocalMaze, least_visited, rollout, run_linear
 
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
 TRAINING_MAZE_SIZES = (11, 15)
@@ -85,9 +85,20 @@ def simulate(maze, algorithm, *, seed=0, weights=None, utilities=False):
         return run_linear(maze, weights, utilities=utilities, explore=algorithm in EXPLORATION_BASELINES)
     if algorithm == "marker_only":
         random = Random(seed)
-        return rollout(
-            LocalMaze(maze),
-            lambda features, options, visits: random.choice(least_visited(options, visits)),
-            visit_aware=True,
-        )
+        decisions = []
+
+        def choose(_features, options, visits):
+            candidates = least_visited(options, visits)
+            action, destination = random.choice(candidates)
+            if utilities:
+                markers = [None] * ACTION_COUNT
+                for direction, neighbor in options:
+                    markers[direction] = visits.get(neighbor, 0)
+                decisions.append({"action": action, "markers": markers, "tied": len(candidates) > 1})
+            return action, destination
+
+        trace = rollout(LocalMaze(maze), choose, visit_aware=True)
+        if utilities:
+            trace["decisions"] = decisions
+        return trace
     return STRATEGIES[algorithm].run(maze)

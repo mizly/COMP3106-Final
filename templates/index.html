@@ -130,7 +130,7 @@
           </dl>
           <div class="action-scores" id="action-scores" hidden>
             <p id="action-scores-label">Last move scores</p>
-            <dl class="stats">
+            <dl class="stats" aria-labelledby="action-scores-label">
               {% for direction in ('Up', 'Right', 'Down', 'Left') %}
                 <div><dt>{{ direction }}</dt><dd data-action="{{ loop.index0 }}">—</dd></div>
               {% endfor %}
