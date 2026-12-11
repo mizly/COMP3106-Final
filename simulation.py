@@ -5,7 +5,7 @@ from pathlib import Path
 from random import Random
 
 from algorithms import ALGORITHMS, EXPLORATION_BASELINES, LEARNERS, STRATEGIES, fly
-from algorithms.local import ACTION_COUNT, LocalMaze, least_visited, rollout, run_linear
+from algorithms.local import run_linear
 
 DIRECTIONS = ((0, -1), (1, 0), (0, 1), (-1, 0))
 TRAINING_MAZE_SIZES = (11, 15)
@@ -74,31 +74,18 @@ def web_models():
         return load(file)
 
 
-def simulate(maze, algorithm, *, seed=0, weights=None, utilities=False):
+def simulate(maze, algorithm, *, weights=None, utilities=False):
     if algorithm in fly.ALGORITHMS:
         policy = fly.web_policy(algorithm) if weights is None else weights
         return fly.run(maze, policy=policy, utilities=utilities)
     learner = EXPLORATION_BASELINES.get(algorithm, algorithm)
     if learner in LEARNERS:
         if weights is None:
-            weights = web_models()[learner]["weights"]
+            models = web_models()
+            candidate = models.get(algorithm, {}) if algorithm != learner else {}
+            weights = candidate if candidate.get("settings", {}).get("visit_cost") else models[learner]["weights"]
+        if isinstance(weights, dict):
+            return run_linear(maze, weights["weights"], utilities=utilities,
+                              visit_cost=weights["settings"]["visit_cost"])
         return run_linear(maze, weights, utilities=utilities, explore=algorithm in EXPLORATION_BASELINES)
-    if algorithm == "marker_only":
-        random = Random(seed)
-        decisions = []
-
-        def choose(_features, options, visits):
-            candidates = least_visited(options, visits)
-            action, destination = random.choice(candidates)
-            if utilities:
-                markers = [None] * ACTION_COUNT
-                for direction, neighbor in options:
-                    markers[direction] = visits.get(neighbor, 0)
-                decisions.append({"action": action, "markers": markers, "tied": len(candidates) > 1})
-            return action, destination
-
-        trace = rollout(LocalMaze(maze), choose, visit_aware=True)
-        if utilities:
-            trace["decisions"] = decisions
-        return trace
     return STRATEGIES[algorithm].run(maze)

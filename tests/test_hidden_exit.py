@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import patch
 
 from algorithms import ALGORITHMS, fly
-from algorithms.local import FEATURE_COUNT, LocalMaze
+from algorithms.adp import optimistic_action
+from algorithms.local import FEATURE_COUNT, LocalMaze, visit_penalty
 from app import app
 from benchmark import SCALING_SPLITS, maze_splits, select_checkpoint
 from metrics import route_efficiency, timed_simulation
@@ -12,7 +13,7 @@ from simulation import LARGER_MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, si
 class HiddenExitTest(unittest.TestCase):
     def test_simulator_offers_each_agent_in_the_picker_and_api(self):
         expected = {
-            "dfs_walk", "q_learning", "q_learning_explore", "monte_carlo", "marker_only",
+            "dfs_walk", "adp_explore", "q_learning", "q_learning_explore", "monte_carlo",
             "fly", "fly_rewired", "fly_no_markers", "fly_rewired_no_markers",
         }
         self.assertEqual(set(ALGORITHMS), expected)
@@ -25,29 +26,29 @@ class HiddenExitTest(unittest.TestCase):
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.get_json()["settings"]["algorithm"], algorithm)
 
-    def test_scent_only_uses_seeded_least_visited_moves(self):
+    def test_quadratic_q_score_can_outweigh_visit_cost(self):
+        maze = {"size": 5, "open": [i in {6, 7, 8, 11} for i in range(25)], "start": 6, "goal": 11}
+        weights = [[0.0] * FEATURE_COUNT for _ in range(4)]
+        weights[3][0] = 0.08
+        model = {"weights": weights, "settings": {"visit_cost": 0.025}}
+        trace = simulate(maze, "q_learning_explore", weights=model, utilities=True)
+        decision = trace["decisions"][1]
+        self.assertEqual(decision["markers"], [None, 0, None, 1])
+        self.assertEqual(decision["action"], 3)
+        self.assertAlmostEqual(decision["adjusted_values"][3], 0.055)
+        self.assertAlmostEqual(visit_penalty({6: 3}, 6, 0.025), 0.225)
+
+    def test_adp_plans_along_known_edges_to_optimistic_actions(self):
+        tried = {0: [(0, 1), (1, 2)], 1: [(0, 3)], 2: [], 3: []}
+        untried = {0: [], 1: [], 2: [(0, 4)], 3: [(0, 5)]}
+        self.assertEqual(optimistic_action(0, tried, untried), (1, 2))
+
+    def test_removed_scent_only_is_unavailable_in_the_picker_and_api(self):
         with app.test_client() as client:
-            url = "/api/simulation?size=21&seed=6&loops=true&algorithm=marker_only"
-            result = client.get(url).get_json()
-            trace = result["trace"]
-            self.assertEqual(client.get(url).get_json()["trace"], trace)
-        maze = LocalMaze(result["maze"])
-        visits = {maze.start: 1}
-        steps = trace["steps"]
-        decisions = trace["decisions"]
-        self.assertEqual(len(decisions), len(steps) - 1)
-        self.assertEqual(simulate(result["maze"], "marker_only", seed=6)["steps"], steps)
-        self.assertEqual({decision["tied"] for decision in decisions}, {False, True})
-        for current, destination, decision in zip(steps, steps[1:], decisions):
-            neighbors = dict(maze.options[current])
-            expected = [visits.get(neighbors[direction], 0) if direction in neighbors else None
-                        for direction in range(4)]
-            legal_counts = [count for count in expected if count is not None]
-            self.assertEqual(decision["markers"], expected)
-            self.assertEqual(neighbors[decision["action"]], destination)
-            self.assertEqual(expected[decision["action"]], min(legal_counts))
-            self.assertEqual(decision["tied"], legal_counts.count(min(legal_counts)) > 1)
-            visits[destination] = visits.get(destination, 0) + 1
+            self.assertNotIn('name="algorithm" value="marker_only"', client.get("/").get_data(as_text=True))
+            response = client.get("/api/simulation?algorithm=marker_only")
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.get_json()["error"], "Unknown simulation algorithm.")
 
     def test_markers_off_replays_the_same_fly_checkpoint_without_filtering_moves(self):
         with app.test_client() as client:
@@ -66,7 +67,9 @@ class HiddenExitTest(unittest.TestCase):
                     unmarked_trace = client.get(url + without_markers).get_json()["trace"]
                     self.assertEqual(unmarked_trace["activity_labels"], marked_trace["activity_labels"])
                     self.assertEqual(unmarked_trace["decisions"][0]["values"], marked_trace["decisions"][0]["values"])
-                    self.assertNotEqual(unmarked_trace["steps"], marked_trace["steps"])
+                    for decision in marked_trace["decisions"]:
+                        scores = [score for score in decision["adjusted_values"] if score is not None]
+                        self.assertEqual(decision["adjusted_values"][decision["action"]], max(scores))
                     for decision in unmarked_trace["decisions"]:
                         scores = [score for score in decision["values"] if score is not None]
                         self.assertEqual(decision["values"][decision["action"]], max(scores))

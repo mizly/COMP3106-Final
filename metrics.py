@@ -49,9 +49,9 @@ def measure(trace, optimum, elapsed_ns):
     }
 
 
-def timed_simulation(maze, algorithm, *, seed=0, weights=None, utilities=False):
+def timed_simulation(maze, algorithm, *, weights=None, utilities=False):
     started = perf_counter_ns()
-    trace = simulate(maze, algorithm, seed=seed, weights=weights, utilities=utilities)
+    trace = simulate(maze, algorithm, weights=weights, utilities=utilities)
     elapsed = perf_counter_ns() - started
     optimum = shortest_moves(maze)
     return trace, measure(trace, optimum, elapsed)

@@ -2,7 +2,7 @@ from flask import Flask, jsonify, render_template, request
 
 from algorithms import EXPLORATION_BASELINES, fly
 from metrics import timed_simulation
-from simulation import ALGORITHMS, LEARNERS, MAZE_SIZES, generate_maze, web_models
+from simulation import ALGORITHMS, LEARNERS, MAZE_SIZES, generate_maze
 
 app = Flask(__name__)
 
@@ -16,10 +16,8 @@ def run_simulation(settings):
     algorithm = settings["algorithm"]
     learner = EXPLORATION_BASELINES.get(algorithm, algorithm)
     learned = learner in LEARNERS
-    weights = web_models()[learner]["weights"] if learned else None
     trace, metrics = timed_simulation(
-        maze, algorithm, seed=settings["seed"], weights=weights,
-        utilities=learned or algorithm in fly.ALGORITHMS or algorithm == "marker_only",
+        maze, algorithm, utilities=learned or algorithm in fly.ALGORITHMS,
     )
     return {
         "settings": settings,

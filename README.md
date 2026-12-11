@@ -10,8 +10,9 @@ edges. For a successful run, route efficiency is `1 / (1 + ln(moves / shortest_m
 Moves include revisits and backtracks, and an unsuccessful run scores zero.
 The size slider has presets for 11×11 and 15×15, plus 21×21 through 101×101 in steps of 10.
 Enter any whole-number size from 11 to 101 to use a custom square maze.
-The simulator offers DFS walker, Q-learning, Q-learning + explore, Monte Carlo,
-Scent only, and both the original and rewired fly with markers on or off.
+The simulator offers DFS walker, ADP + explore, greedy Q-learning, Q-learning +
+explore, Monte Carlo, and the original and rewired fly with markers
+on or off.
 
 ## Run locally
 
@@ -34,15 +35,18 @@ the module in `STRATEGIES` in [algorithms/__init__.py](algorithms/__init__.py).
 The simulation calls the registered strategy's `run(maze)` directly.
 
 Original fly and Rewired fly replay the validation-selected checkpoints in
-[fly_models.npz](fly_models.npz). These checkpoints use the 260-neuron steering
-circuit and its matched rewired control from the joint-size experiment. Each fly
-episode starts with a fresh recurrent state and visit counts. With markers on,
-the policy ranks moves to the least-visited neighbors and playback shows visit
-counts for all legal destinations. With markers off, the simulator reuses the
-same checkpoint and ranks all legal moves. The network still observes capped
-neighbor visit counts.
-Both variants show action scores and neuron activity by cell type. Scent only
-uses the least-visited rule with seeded random tie-breaking and no fly network.
+[fly_models.npz](fly_models.npz). Q-learning + explore has its own checkpoint in
+[baseline_models.json](baseline_models.json). The three policies train and act
+with a quadratic destination cost `c * n^2`, where `n` counts earlier arrivals.
+The fly uses `c = 0.025` and learned scores bounded by `±0.075`. Q-learning
+uses `c = 0.005`. Each legal move competes using its learned score minus the cost.
+Playback shows the learned and adjusted scores as well as the destination
+counts. The fly also shows neuron activity by cell type. Markers off replays
+the same fly checkpoint using its raw scores and capped visit inputs.
+
+ADP + explore acts on a map of transitions observed during the current episode.
+It uses the course's optimistic exploration rule to plan toward untried
+state-action pairs.
 
 The maze uses zero-based cell indices in row-major order. A trace contains
 `steps` in playback order and a `path` from the start to the exit. The path
@@ -53,6 +57,27 @@ For example, request `/api/simulation?size=21&seed=3106&loops=true&algorithm=fly
 
 ## Train and benchmark
 
+### Quadratic visit cost experiment
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+.\.venv\Scripts\python.exe benchmark.py --quadratic --circuit steering --maze-seed 73111 --seed-count 6 --workers 6 --budget 500000 --interval 100000 --fly-score-limit 0.075 --q-visit-cost 0.005 --output reports/quadratic-visit-benchmark.json.gz --web-models baseline_models.json --fly-models fly_models.npz
+```
+
+The run trains FlyWire, its degree-preserving rewire, and Q-learning from six
+initializations each on 11×11, 15×15, 21×21, and 31×31 mazes. It evaluates
+their initial and validation-selected checkpoints alongside ADP + explore and
+DFS on 200 held-out mazes. The compressed results include
+each episode's efficiency, revisit rate, and counts of decisions in which
+learned scores overcame the visit preference. Restart Flask after replacing
+the models. With Matplotlib installed, regenerate the training diagram, maze
+replay, and efficiency plot with `python -m reports.plot_quadratic_visit`.
+Regenerate the historical loop diagram with `python -m reports.plot_exploration_loops`
+and the archived results plots with `python -m reports.rescore_efficiency --plots-only`.
+Build the report with `latexmk -pdf report.tex`.
+
+### Historical hidden-exit benchmarks
+
 To reproduce the early hidden-exit benchmark with the 151-neuron circuit, run:
 
 ```powershell
@@ -60,14 +85,14 @@ $env:OPENBLAS_NUM_THREADS = "1"
 .\.venv\Scripts\python.exe benchmark.py --circuit compass --maze-seed 73107 --training-seeds 0 1 2 3 4 5 --budget 250000 --interval 25000
 ```
 
-Restart Flask after replacing the checkpoint archive. The benchmark reads the
+The benchmark reads the
 FlyWire CSV files in [flyData](flyData), selects checkpoints on 30 validation
 mazes of size 11×11 and 15×15, and records per-maze results in
 `benchmark-results.json`. Training uses only those two sizes. Each larger
 size has a separate held-out set of 50 mazes.
 Add `--fly-only` to skip the other methods or use
 `--budget 4000 --interval 1000 --training-seeds 0` for a quick check.
-`--web-models baseline_models.json` refreshes the linear checkpoints.
+Use a separate output file when exporting historical checkpoints.
 
 To reproduce the report's comparison across larger maze sizes:
 
@@ -78,18 +103,17 @@ $env:OPENBLAS_NUM_THREADS = "1"
 
 This run trains six matched pairs of marker-guided fly policies and reuses
 those checkpoints on 2,250 held-out mazes across the nine larger sizes, with
-250 per size. It also evaluates the DFS walker and the scent-only control.
+250 per size. It also evaluates the DFS walker.
 Add `--min-test-size 61` to reproduce the follow-up on the five newest sizes
 and measure the change in the per-seed efficiency gap from 61×61 to 101×101.
 
 The FlyWire extraction and leaky recurrent cell are in [algorithms/fly.py](algorithms/fly.py).
-Both fly variants evolve a linear readout using a terminal exit reward and
-step and revisit costs. They choose among
-the least-visited legal neighbors using the learned action scores. The benchmark
+In the historical benchmarks both fly variants evolved a linear readout using a
+terminal exit reward and step and revisit costs. Their learned scores broke ties
+among least-visited legal neighbors. The early benchmark
 also trains each wiring condition with the explicit marker preference disabled.
 For each training seed, the original circuit is paired with an independently
-rewired circuit on the same validation and test mazes. A benchmark-only scent
-control selects randomly among equally marked squares.
+rewired circuit on the same validation and test mazes.
 [fly-gym recurrent cell](https://github.com/ben-gitdev/fly-gym/blob/main/models/connectome_rnn_model.py)
 
 ### Compare circuit selections
@@ -119,7 +143,7 @@ size.
 
 ```powershell
 $env:OPENBLAS_NUM_THREADS = "1"
-.\.venv\Scripts\python.exe benchmark.py --all-sizes --scaling-only --circuit steering --maze-seed 73109 --seed-count 6 --workers 6 --budget 1500000 --interval 250000 --output steering-all-sizes.json --fly-models fly_models.npz
+.\.venv\Scripts\python.exe benchmark.py --all-sizes --scaling-only --circuit steering --maze-seed 73109 --seed-count 6 --workers 6 --budget 1500000 --interval 250000 --output steering-all-sizes.json
 ```
 
 ### Test the fixed-edge-count random control

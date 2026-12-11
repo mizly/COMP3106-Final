@@ -5,6 +5,7 @@ Run from the repository root with python -m reports.rescore_efficiency.
 
 import gzip
 import json
+from argparse import ArgumentParser
 from pathlib import Path
 from statistics import mean
 
@@ -19,7 +20,7 @@ REPORTS = Path(__file__).resolve().parent
 COLORS = ("#22665f", "#a05720", "#3e596d", "#604994")
 SERIES = (
     ("fly", "Original FlyWire"), ("fly_rewired", "Degree-preserving rewire"),
-    ("marker_only", "Scent only"), ("dfs_walk", "DFS walker"),
+    ("dfs_walk", "DFS walker"),
 )
 
 
@@ -130,7 +131,7 @@ def plot_marker_completion(data):
     plt.close(fig)
 
 
-def main():
+def main(*, plots_only=False):
     names = (
         "benchmark-results.json", "fly-training-benchmark.json.gz", "hidden-exit-benchmark.json.gz",
         "maze-scaling-benchmark.json.gz", "maze-scaling-extension.json.gz", "fly-circuit-comparison.json.gz",
@@ -148,8 +149,9 @@ def main():
         name: compare_fly_topologies(combined, original_name=name, control_name="fly_random")
         for name in ("fly", "fly_rewired")
     }
-    for name, data in archives.items():
-        write_archive(name, data)
+    if not plots_only:
+        for name, data in archives.items():
+            write_archive(name, data)
 
     scaling = archives["maze-scaling-benchmark.json.gz"]
     extension = archives["maze-scaling-extension.json.gz"]
@@ -172,4 +174,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--plots-only", action="store_true", help="leave archived results on disk as recorded")
+    main(plots_only=parser.parse_args().plots_only)

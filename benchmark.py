@@ -1,6 +1,7 @@
 """Train, validate, and benchmark the maze strategies from the project PDF."""
 
 import argparse
+import gzip
 import json
 import os
 import platform
@@ -13,13 +14,13 @@ from random import Random
 from statistics import mean, stdev
 from time import perf_counter
 
-from algorithms import EXPLORATION_BASELINES, LEARNERS, fly
-from algorithms.local import LocalMaze
+from algorithms import EXPLORATION_BASELINES, LEARNERS, adp, fly
+from algorithms.local import ACTION_COUNT, FEATURE_COUNT, QUADRATIC_VISIT_COST, LocalMaze
 from metrics import EFFICIENCY_METRIC, summarize, timed_simulation
-from simulation import LARGER_MAZE_SIZES, MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate
+from simulation import LARGER_MAZE_SIZES, MAZE_SIZES, TRAINING_MAZE_SIZES, generate_maze, simulate, web_models
 from training import train_fly_evolution, train_rl
 
-CONTROLS = ("dfs_walk", "marker_only")
+CONTROLS = ("dfs_walk",)
 SCALING_SPLITS = {
     size: ("test_ood" if size == 21 else f"test_{size}") for size in LARGER_MAZE_SIZES
 }
@@ -32,9 +33,13 @@ SPLITS = {
 TEST_SPLITS = tuple(name for name in SPLITS if name.startswith("test_"))
 LEARNING_RATES = {"monte_carlo": (0.001, 0.004), "q_learning": (0.0003, 0.001)}
 FINAL_EPSILONS = (0.05, 0.15)
+QUADRATIC_SIZES = (11, 15, 21, 31)
+QUADRATIC_Q_SETTINGS = {"rate": 0.001, "initial_epsilon": 0.25, "final_epsilon": 0.05, "discount": 0.99}
+DIAGNOSTIC_COUNTS = ("legal_choices", "changes_penalty_only", "unequal_visit_choices",
+                     "more_visited_choices", "penalty_overrides")
 
 
-def maze_splits(seed, mazes_per_size=50, *, all_sizes=False):
+def maze_splits(seed, mazes_per_size=50, *, all_sizes=False, sizes=MAZE_SIZES):
     random = Random(seed)
     used_seeds = set()
     used_layouts = set()
@@ -47,9 +52,9 @@ def maze_splits(seed, mazes_per_size=50, *, all_sizes=False):
     )
     if all_sizes:
         protocol = {
-            "training": (12 * len(MAZE_SIZES), MAZE_SIZES),
-            "validation": (4 * len(MAZE_SIZES), MAZE_SIZES),
-            **{f"test_{size}": (mazes_per_size, (size,)) for size in MAZE_SIZES},
+            "training": (12 * len(sizes), sizes),
+            "validation": (4 * len(sizes), sizes),
+            **{f"test_{size}": (mazes_per_size, (size,)) for size in sizes},
         }
         sets = protocol.items()
     else:
@@ -73,12 +78,32 @@ def maze_splits(seed, mazes_per_size=50, *, all_sizes=False):
     return splits
 
 
-def evaluate(algorithm, mazes, weights=None):
-    rows = [
-        {**settings, **timed_simulation(maze, algorithm, seed=settings["seed"], weights=weights)[1]}
-        for settings, maze in mazes
-    ]
-    return {"summary": summarize(rows), "mazes": rows}
+def evaluate(algorithm, mazes, weights=None, *, diagnostics=False):
+    rows = []
+    for settings, maze in mazes:
+        trace, metrics = timed_simulation(maze, algorithm, weights=weights, utilities=diagnostics)
+        row = {**settings, **metrics}
+        if diagnostics:
+            row.update(dict.fromkeys(DIAGNOSTIC_COUNTS, 0))
+            for decision in trace["decisions"]:
+                markers = decision["markers"]
+                legal = [action for action, count in enumerate(markers) if count is not None]
+                if len(legal) < 2:
+                    continue
+                action = decision["action"]
+                cheapest = min(legal, key=markers.__getitem__)
+                row["legal_choices"] += 1
+                row["changes_penalty_only"] += action != cheapest
+                if len({markers[direction] for direction in legal}) > 1:
+                    row["unequal_visit_choices"] += 1
+                    row["more_visited_choices"] += markers[action] > markers[cheapest]
+                    row["penalty_overrides"] += decision["explored"]
+        rows.append(row)
+    summary = summarize(rows)
+    if diagnostics:
+        for key in DIAGNOSTIC_COUNTS:
+            summary[key] = sum(row[key] for row in rows)
+    return {"summary": summary, "mazes": rows}
 
 
 def fit(algorithm, environments, validation, seed, budget, interval, settings):
@@ -133,7 +158,10 @@ def across_seeds(rows):
 
 def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "wt", encoding="utf-8") as file:
+        json.dump(data, file, indent=2, allow_nan=False)
+        file.write("\n")
 
 
 def evaluate_exploration(methods, test_splits):
@@ -317,6 +345,108 @@ def compare_scaling(comparisons):
     }
 
 
+def fit_quadratic_seed(seeds):
+    seed, rewire_seed = seeds
+    circuit, recurrent, environments, splits, _, args = _fly_worker_context
+    settings = {**QUADRATIC_Q_SETTINGS, "visit_cost": args.q_visit_cost}
+    initial_q = {"settings": settings, "weights": [[0.0] * FEATURE_COUNT for _ in range(ACTION_COUNT)]}
+    q_checkpoints = (
+        (moves, {"settings": settings, "weights": weights})
+        for moves, weights in train_rl("q_learning", environments, seed, args.budget, args.interval, **settings)
+    )
+    fly_settings = {"visit_cost": args.visit_cost, "score_limit": args.fly_score_limit}
+    original = fly.initial_policy(circuit, recurrent, seed, **fly_settings)
+    rewired = fly.initial_policy(circuit, fly.recurrent_matrix(circuit, rewire_seed=rewire_seed),
+                                 seed, **fly_settings)
+    learners = {
+        "q_learning_explore": (initial_q, q_checkpoints),
+        "fly": (original, train_fly_evolution(original, environments, seed, args.budget, args.interval,
+                                                balance_sizes=True)),
+        "fly_rewired": (rewired, train_fly_evolution(rewired, environments, seed, args.budget, args.interval,
+                                                     balance_sizes=True)),
+    }
+    runs = {}
+    for algorithm, (initial, checkpoints) in learners.items():
+        run = select_checkpoint(algorithm, chain(((0, initial),), checkpoints), splits["validation"], seed,
+                                require_trained=True)
+        if algorithm == "fly_rewired":
+            run["rewire_seed"] = rewire_seed
+        untrained = {"seed": seed}
+        for split, mazes in splits.items():
+            if split.startswith("test_") or (args.validation_only and split == "validation"):
+                run[split] = evaluate(algorithm, mazes, run["checkpoint"]["weights"], diagnostics=True)
+                untrained[split] = evaluate(algorithm, mazes, initial, diagnostics=True)
+        runs[algorithm] = run
+        runs[f"{algorithm}_initial"] = untrained
+    return runs
+
+
+def run_quadratic(args):
+    splits = maze_splits(args.maze_seed, args.mazes_per_size, all_sizes=True, sizes=QUADRATIC_SIZES)
+    if args.validation_only:
+        splits = {name: splits[name] for name in ("training", "validation")}
+        evaluations = {"validation": splits["validation"]}
+    else:
+        evaluations = {name: mazes for name, mazes in splits.items() if name.startswith("test_")}
+    environments = [LocalMaze(maze) for _, maze in splits["training"]]
+    circuit = fly.load_circuit(circuit=args.circuit)
+    recurrent = fly.recurrent_matrix(circuit)
+    context = circuit, recurrent, environments, splits, None, args
+    rewiring = Random(f"FlyWire rewiring {args.maze_seed}")
+    seeds = [(seed, rewiring.getrandbits(32)) for seed in args.training_seeds]
+    labels = ("fly", "fly_rewired", "q_learning_explore")
+    names = (*labels, *(f"{name}_initial" for name in labels))
+    methods = {algorithm: {name: evaluate(algorithm, mazes) for name, mazes in evaluations.items()}
+               for algorithm in (*CONTROLS, "adp_explore")}
+    if args.workers == 1:
+        init_fly_worker(*context)
+        results = collect_fly_pairs(map(fit_quadratic_seed, seeds), names, 1)
+    else:
+        with ProcessPoolExecutor(max_workers=args.workers, initializer=init_fly_worker, initargs=context) as executor:
+            results = collect_fly_pairs(executor.map(fit_quadratic_seed, seeds), names, 1)
+
+    models = {}
+    for name, runs in results.items():
+        method = {"runs": runs, **{split: across_seeds([run[split]["summary"] for run in runs])
+                                   for split in evaluations}}
+        if name in labels:
+            selected = max(runs, key=lambda run: validation_rank(run["checkpoint"]))
+            checkpoint = selected["checkpoint"]
+            method["export_seed"] = selected["seed"]
+            method["export_transitions"] = checkpoint["transitions"]
+            if name == "q_learning_explore":
+                models[name] = {**checkpoint, "seed": selected["seed"], **checkpoint["weights"]}
+            else:
+                models[name] = checkpoint["weights"]
+            for run in runs:
+                run["checkpoint"].pop("weights")
+        methods[name] = method
+
+    report = {
+        "efficiency_metric": EFFICIENCY_METRIC,
+        "maze_seed": args.maze_seed,
+        "training_seeds": args.training_seeds,
+        "transition_budget": args.budget,
+        "checkpoint_interval": args.interval,
+        "fly_settings": {"visit_cost": args.visit_cost, "score_limit": args.fly_score_limit},
+        "q_settings": {**QUADRATIC_Q_SETTINGS, "visit_cost": args.q_visit_cost},
+        "adp_settings": {"optimistic_value": adp.OPTIMISTIC_VALUE, "explore_threshold": adp.EXPLORE_THRESHOLD,
+                         "discount": adp.DISCOUNT},
+        "circuit": args.circuit,
+        "neurons": len(circuit.neuron_ids),
+        "edges": int((recurrent != 0).sum()),
+        "splits": {name: [settings for settings, _ in mazes] for name, mazes in splits.items()},
+        "methods": methods,
+    }
+    if not args.validation_only:
+        report["fly_topology_comparison"] = compare_fly_topologies(methods)
+    write_json(args.output, report)
+    if args.web_models:
+        write_json(args.web_models, {**web_models(), "q_learning_explore": models["q_learning_explore"]})
+    if args.fly_models:
+        fly.save_models(args.fly_models, {name: models[name] for name in ("fly", "fly_rewired")})
+
+
 def run(args):
     splits = maze_splits(args.maze_seed, args.mazes_per_size, all_sizes=args.all_sizes)
     test_splits = tuple(name for name in splits if name.startswith("test_"))
@@ -411,7 +541,7 @@ if __name__ == "__main__":
     seed_options = parser.add_mutually_exclusive_group()
     seed_options.add_argument("--training-seeds", type=int, nargs="+")
     seed_options.add_argument("--seed-count", type=int, help="train with seeds from zero through count minus one")
-    parser.add_argument("--workers", type=int, default=1, help="parallel workers for matched fly training pairs")
+    parser.add_argument("--workers", type=int, default=1, help="parallel workers for matched training seeds")
     parser.add_argument("--mazes-per-size", type=int, default=50,
                         help="held-out mazes per larger size, at least 50")
     parser.add_argument("--min-test-size", type=int, choices=LARGER_MAZE_SIZES[:-1],
@@ -430,6 +560,16 @@ if __name__ == "__main__":
     scope.add_argument("--fly-only", action="store_true", help="skip the search and linear baselines")
     scope.add_argument("--scaling-only", action="store_true",
                        help="compare the two marked fly policies and untrained references")
+    scope.add_argument("--quadratic", action="store_true",
+                       help="train FlyWire and Q-learning with a quadratic visit cost and compare with ADP")
+    parser.add_argument("--visit-cost", type=float, default=QUADRATIC_VISIT_COST,
+                        help="coefficient for the fly's quadratic visit penalty")
+    parser.add_argument("--q-visit-cost", type=float, default=0.005,
+                        help="coefficient for Q-learning's quadratic visit penalty")
+    parser.add_argument("--fly-score-limit", type=float, default=0.075,
+                        help="bound for the fly's tanh-transformed readout scores")
+    parser.add_argument("--validation-only", action="store_true",
+                        help="compare quadratic training settings on validation mazes only")
     args = parser.parse_args()
     if args.budget < 1 or args.interval < 1:
         parser.error("--budget and --interval must be positive")
@@ -451,4 +591,13 @@ if __name__ == "__main__":
         parser.error("--training-seeds must be distinct")
     if (args.fly_only or args.scaling_only) and args.web_models:
         parser.error("--web-models requires the full benchmark with trained linear policies")
-    run(args)
+    if args.quadratic:
+        if not all(0 < value < float("inf") for value in (args.visit_cost, args.q_visit_cost, args.fly_score_limit)):
+            parser.error("visit costs and the fly score limit must be finite and positive")
+        if args.validation_only and (args.web_models or args.fly_models):
+            parser.error("--validation-only cannot export app checkpoints")
+        run_quadratic(args)
+    else:
+        if args.validation_only:
+            parser.error("--validation-only requires --quadratic")
+        run(args)

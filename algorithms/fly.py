@@ -4,20 +4,22 @@ import csv
 import gzip
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from math import tanh
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from .local import ACTION_COUNT, FEATURE_COUNT, LocalMaze, least_visited, rollout
+from .local import (ACTION_COUNT, FEATURE_COUNT, LocalMaze, least_visited,
+                    quadratic_choices, rollout, visit_decision)
 
 LABEL = "Original fly (markers on)"
-DESCRIPTION = "A FlyWire recurrent policy that favors moves toward less-visited squares."
+DESCRIPTION = "A FlyWire recurrent policy trained with a quadratic cost for revisits."
 ALGORITHMS = {
     "fly": (LABEL, DESCRIPTION),
-    "fly_rewired": ("Rewired fly (markers on)", "A degree-preserving rewired circuit with the same visit markers."),
-    "fly_no_markers": ("Original fly (markers off)", "The original circuit scores every legal move without a visit preference."),
-    "fly_rewired_no_markers": ("Rewired fly (markers off)", "The rewired circuit scores every legal move without a visit preference."),
+    "fly_rewired": ("Rewired fly (markers on)", "A degree-preserving rewired circuit trained with the same quadratic visit cost."),
+    "fly_no_markers": ("Original fly (markers off)", "The trained original circuit ranks legal moves by its raw scores."),
+    "fly_rewired_no_markers": ("Rewired fly (markers off)", "The trained rewired circuit ranks legal moves by its raw scores."),
 }
 _MARKERS_OFF_CHECKPOINTS = {"fly_no_markers": "fly", "fly_rewired_no_markers": "fly_rewired"}
 
@@ -145,6 +147,8 @@ class FlyPolicy:
     readout: np.ndarray
     visit_markers: bool = True
     activity_labels: tuple[str, ...] = CELL_TYPES
+    visit_cost: float = 0.0
+    score_limit: float = 0.0
 
     def leaks(self):
         return (1 / (1 + np.exp(-self.leak_logits)))[self.cell_types]
@@ -170,19 +174,32 @@ class FlyPolicy:
             nonlocal state
             observation = np.asarray(features[1:], dtype=np.float32)
             state, scores = self.step(state, observation, leaks)
-            candidates = least_visited(options, visits) if self.visit_markers else options
-            action, neighbor = max(candidates, key=lambda option: scores[option[0]])
+            if self.score_limit:
+                scores = [self.score_limit * tanh(score) for score in scores]
+            if self.visit_markers and self.visit_cost:
+                raw_scores = [float(scores[valid]) for valid, _ in options]
+                adjusted = quadratic_choices(options, visits, self.visit_cost, raw_scores)
+                action, neighbor = options[max(range(len(options)), key=adjusted.__getitem__)]
+            else:
+                candidates = least_visited(options, visits) if self.visit_markers else options
+                action, neighbor = max(candidates, key=lambda option: scores[option[0]])
             if record:
+                activity = np.bincount(self.cell_types, weights=np.abs(state), minlength=len(self.activity_labels))
+                activity = (activity / np.maximum(type_counts, 1)).tolist()
+                if self.visit_markers and self.visit_cost:
+                    decision = visit_decision(options, action, raw_scores, adjusted, visits)
+                    decision["activity"] = activity
+                    decisions.append(decision)
+                    return action, neighbor
                 values = [None] * ACTION_COUNT
                 markers = [None] * ACTION_COUNT
                 for valid, dest in options:
                     values[valid] = float(scores[valid])
                     markers[valid] = visits.get(dest, 0)
-                activity = np.bincount(self.cell_types, weights=np.abs(state), minlength=len(self.activity_labels))
                 decision = {
                     "action": action,
                     "values": values,
-                    "activity": (activity / np.maximum(type_counts, 1)).tolist(),
+                    "activity": activity,
                 }
                 if self.visit_markers:
                     greedy, _ = max(options, key=lambda option: scores[option[0]])
@@ -193,7 +210,7 @@ class FlyPolicy:
         return choose, decisions
 
 
-def initial_policy(circuit, recurrent, seed, *, visit_markers=True):
+def initial_policy(circuit, recurrent, seed, *, visit_markers=True, visit_cost=0.0, score_limit=0.0):
     rng = np.random.default_rng(seed % 2**64)
     count = len(circuit.neuron_ids)
     return FlyPolicy(
@@ -204,6 +221,8 @@ def initial_policy(circuit, recurrent, seed, *, visit_markers=True):
         rng.normal(0, 0.05, size=(ACTION_COUNT, count + 1)).astype(np.float32),
         visit_markers=visit_markers,
         activity_labels=circuit.labels,
+        visit_cost=visit_cost,
+        score_limit=score_limit,
     )
 
 
@@ -215,6 +234,8 @@ def save_models(path, models):
         for field in _MODEL_FIELDS
     }
     arrays.update({f"{algorithm}_activity_labels": policy.activity_labels for algorithm, policy in models.items()})
+    arrays.update({f"{algorithm}_visit_cost": policy.visit_cost for algorithm, policy in models.items()})
+    arrays.update({f"{algorithm}_score_limit": policy.score_limit for algorithm, policy in models.items()})
     file = NamedTemporaryFile(dir=path.parent, delete=False)
     temporary = Path(file.name)
     try:
@@ -232,9 +253,13 @@ def web_policy(algorithm):
 
     with np.load(MODEL_FILE, allow_pickle=False) as archive:
         labels = f"{algorithm}_activity_labels"
+        visit_cost = f"{algorithm}_visit_cost"
+        score_limit = f"{algorithm}_score_limit"
         return FlyPolicy(
             **{field: archive[f"{algorithm}_{field}"] for field in _MODEL_FIELDS},
             activity_labels=tuple(archive[labels].tolist()) if labels in archive else CELL_TYPES,
+            visit_cost=float(archive[visit_cost]) if visit_cost in archive else 0.0,
+            score_limit=float(archive[score_limit]) if score_limit in archive else 0.0,
         )
 
 
