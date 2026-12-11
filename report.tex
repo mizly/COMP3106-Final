@@ -1,7 +1,7 @@
 ﻿\documentclass[11pt,letterpaper]{article}
 \usepackage[margin=0.85in,headheight=14pt]{geometry}
 \usepackage{amsmath,amssymb,booktabs,tabularx,graphicx}
-\usepackage{fancyhdr,float,titlesec,microtype}
+\usepackage{etoolbox,fancyhdr,float,titlesec,microtype}
 \usepackage[hidelinks]{hyperref}
 \usepackage{xurl}
 \titleformat{\section}{\sffamily\bfseries\large}{\thesection}{0.7em}{}
@@ -13,14 +13,24 @@
 \renewcommand{\headrulewidth}{0.4pt}
 \newcommand{\maze}[1]{\ensuremath{#1\times#1}}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
-
-\title{\sffamily\bfseries FlyMaze\\[3pt]\large Testing Fruit Fly Wiring in a Hidden-Exit Maze}
-\author{\normalsize Vu Cao (101312639) - Jiaxuan Li (101310366) - Vaibhav Panchanadam\\[3pt]\normalsize COMP 3106 A --- Fall 2026}
-\date{}
+\patchcmd{\thebibliography}{\section*{\refname}}{\section{\refname}}{}{}
 
 \begin{document}
-\maketitle
 \thispagestyle{empty}
+
+\begin{center}
+{\LARGE\sffamily\bfseries FlyMaze\par}
+\vspace{3pt}
+{\large\sffamily\bfseries Testing Fruit Fly Wiring in a Hidden-Exit Maze\par}
+\medskip
+Vu Cao (101312639) - Jiaxuan Li (101310366) - Vaibhav Panchanadam (101311133)\\[3pt]
+COMP 3106 A --- Fall 2026
+\end{center}
+
+\section{Statement of contributions}
+All group members contributed equally to the project and to writing this
+report. Much of the project work was completed through pair programming.
+
 
 \section{Introduction}
 Inspired by social media posts of using a fly's brain to accomplish various tasks (gambling, scrolling Instagram, or learning calculus), we wanted to experiment and learn about this ourselves. 
@@ -39,8 +49,9 @@ FlyWire provides a directed connectivity map of an adult fruit fly brain \cite{d
 
 The experiments test how the agents explore, how well they transfer to larger layouts, and whether the original wiring improves route efficiency under joint-size training.
 
-\section{Maze and agents}
-\subsection{Environment and observations}
+\section{Methods}
+\subsection{Maze and agents}
+\subsubsection{Environment and observations}
 The maze is a connected square grid with open cells and walls. Randomized depth-first carving builds the passages. In loop-enabled mazes, the generator removes 16\% of the eligible remaining passage walls, rounded up. The start is the top-left interior cell. A separate seeded draw places the exit uniformly among other open cells. An agent discovers it by stepping onto it.
 
 Moves go up, right, down, or left into an open cell and have unit cost. An episode ends at the exit or after $T=4|V|$ moves, where $V$ is the set of open cells. The learners receive 12 features consisting of four adjacent wall indicators, four indicators for the previous action, and four neighboring visit counts clipped at three and divided by three. At the initial state, the previous-action indicators are zero. The observation excludes position, exit coordinates, bearing, and distance. Different cells can produce the same observation, so the task is partially observable.
@@ -52,22 +63,12 @@ The training reward is shared by all hidden-exit learners. For a move from $s$ t
 \end{equation}
 where $g$ is the exit and $V_t$ is the set of cells visited before the move. Each step incurs a penalty of $0.25/T$, with an additional $0.10/T$ for revisiting a cell. Dividing by $T$ caps the total step and revisit penalty at $0.35$ for any maze size, while reaching the exit earns $2$.
 
-\subsection{Why greedy policies get stuck}
-Greedy Q-learning and Monte Carlo choose the highest-scoring legal move at every step. However, in mazes with loops, this can lead to these methods getting stuck. Figure~\ref{fig:exploration-loops} shows how this can trap them in two loop-enabled \maze{21} mazes.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.85\linewidth]{reports/exploration-loops.pdf}
-\caption{Greedy Q-learning and Monte Carlo getting stuck in a loop.}
-\label{fig:exploration-loops}
-\end{figure}
-
-\subsection{Visit markers and walking baselines}
+\subsubsection{Visit markers and walking baselines}
 Since greedy policies can get stuck, we give the fly an explicit preference for less-visited squares. This preference is a form of biomimicry. Foraging bumblebees can use the chemical traces left by their own footsteps as a cue to avoid recently visited feeders \cite{wilmseltz}. In the fly simulation, each visit leaves a digital scent mark that lasts until the episode ends. The agent reads the counts on adjacent open squares. A neighbor with no marks takes priority over one with marks, and if all neighbors are marked the agent can revisit the least-marked ones to backtrack.
 
 The DFS walker keeps a visited set and a stack for its active branch. It inspects neighboring openings in the fixed move order and walks to the first unvisited neighbor. If all neighbours have been visited, it takes one physical step back to its parent. This process traverses each search-tree edge at most twice, so it reaches any exit in a connected maze within the shared move limit. It gives a systematic local-exploration baseline with explicit memory.
 
-\subsection{Linear reinforcement learning}
+\subsubsection{Linear reinforcement learning}
 Monte Carlo control and Q-learning estimate one action value per direction from the same local observations. Let $\mathbf{x}(s) = [1;\, o(s)]$ be the observation vector with an intercept, $Q_w(s,a) = w_a^\top \mathbf{x}(s)$ the linear action value, and $\mathcal{A}(s)$ the legal actions. Write $r_t=R(s_t,a_t,s_{t+1})$ and let $\alpha$ denote the learning rate. Both learners use $\gamma=1$.
 
 \paragraph{Q-learning.}
@@ -98,8 +99,8 @@ This evaluation variant uses the selected Q-learning weights and a count-based a
 \end{align}
 Equal action values are resolved in the fixed move order. Counts start at zero each episode and the selected action's count increases by one after each move. The Q-learning weights are fixed during this evaluation. The training reward favors a new square over a repeat visit by $0.10/T$. At evaluation, the count-based rule gives untried moves priority even when the learned score favors a move already taken. The fly's marker rule follows the same exploration principle and counts arrivals at each destination across all routes into it.
 
-\section{FlyWire controller}
-\subsection{Circuit extraction and degree-preserving rewire}
+\subsection{FlyWire controller}
+\subsubsection{Circuit extraction and degree-preserving rewire}
 We select neurons by their primary cell-type annotations in FlyWire version 783, the Female Adult Fly Brain dataset \cite{data,annotations}. We decided to limit the number of neurons, as (due to the nature of the task) the full fly brain connectome was deemed unnecessary. The smaller circuit contains the first five populations in Table~\ref{tab:neurons}, with the additions of PFL3 and the FC2 cell-types. The resulting 260-neuron circuit is used in the main experiment. For each directed pair (neuron $i$ to neuron $j$) we first sum the synapse counts, discard self-connections (eliminating values across the diagonals of the matrix) and pairs with fewer than five synapses (as a lower number of connections means less impact on the output), and assign the remaining edges weight $\log(1+\text{count})$. Using the $\log$ reduces the impact of using the raw sum values, as a few synapses with more connections would otherwise dominate the circuit. The full circuit retains 4,976 edges. Receivers index the rows of the recurrent matrix, which is scaled to a maximum row sum of 0.9.
 
 \begin{table}[H]
@@ -123,7 +124,7 @@ FC2A, B, C & 17, 28, 40 & Goal-related input to PFL3 \cite{pires}\\
 
 The degree-preserving rewire repeatedly exchanges the senders of two directed edges, rejecting swaps that produce self-connections or duplicate edges. This preserves each neuron's number of incoming and outgoing connections while changing its connection partners. We shuffle the original edge weights across the rewired connections and apply the same maximum row-sum normalization as for the original circuit. The overall normalization factor and the input received by each neuron can still vary across graphs.
 
-\subsection{Fixed recurrence and learned readout}
+\subsubsection{Fixed recurrence and learned readout}
 The controller adapts the leaky recurrent update in \texttt{fly-gym} \cite{flygym}. For observation $s$ and state $h_t$,
 \begin{align}
  q_t &= \tanh(Wh_{t-1}+Us),\\
@@ -134,7 +135,7 @@ Here $W$ is the fixed connection matrix and entries of the fixed input projectio
 
 The biological roles in Table~\ref{tab:neurons} guided the selection of cell populations. In this controller all recurrent weights are positive, and the readout can use the activity of every selected unit. The model tests the effect of a wiring pattern in a simplified recurrent policy.
 
-\subsection{Readout training and selection}
+\subsubsection{Readout training and selection}
 A generation has a population of 16, which all have a full parameter set. The first includes the initial readout (random Gaussian noise with standard deviation 0.05) and 15 mutations of it. In later generations, the highest-ranked readout carries forward unchanged. Each of the other 15 candidates is generated by sampling a parent uniformly from the top four readouts and adding zero-mean Gaussian noise with standard deviation 0.05 to its parameters. All candidates in a generation see the same training batch and are ranked by mean undiscounted return (average total reward by an agent without a discount factor). The earlier protocols draw eight training layouts (mazes) per generation. Joint-size training draws one layout per size, training across multiple sizes at once (Figure~\ref{fig:training}).
 
 We count every executed move (essentially the number of steps an agent takes), across all candidates and episodes, against the interaction budget. This allows for a better comparison between the FlyMaze RL and other path-finding methods. An unfinished generation leaves the current best-performing model unchanged. Checkpoints are ranked on validation layouts by completion rate, with ties being broken through the fewer mean moves. Earlier fly runs are also consider the untrained readout. The joint-size protocol selects from trained checkpoints. We evaluate the selected policies on test layouts, separate from both the training and validation layouts.
@@ -146,7 +147,7 @@ We count every executed move (essentially the number of steps an agent takes), a
 \label{fig:training}
 \end{figure}
 
-\section{Experimental protocol}
+\subsection{Experimental protocol}
 \begin{table}[H]
 \centering
 \small
@@ -167,23 +168,38 @@ Joint-size comparison & 12 per size (132) & 4 per size (44) &
 \end{tabularx}
 \end{table}
 
-\subsection{Early benchmark, transfer, and circuit expansion}
+\subsubsection{Early benchmark, transfer, and circuit expansion}
 The early hidden-exit benchmark tested whether the agents could navigate partially observable mazes at the training sizes and generalize to \maze{21}. We trained the 151-neuron circuit and the Monte Carlo and Q-learning agents on \maze{11} and \maze{15} mazes, using 120 training layouts and 30 validation layouts. The smaller mazes reduced training cost. The linear learning-rate grid was 0.001 and 0.004 for Monte Carlo, and 0.0003 and 0.001 for Q-learning. The final exploration probabilities compared were 0.05 and 0.15 for both.
 
 We extended the transfer evaluation from \maze{21} through \maze{101}, using 250 held-out layouts per size. The training and validation splits stayed fixed.
 
 To choose a circuit for joint-size training, we compared the 151-neuron circuit, its 175-neuron PFL3 expansion, and the full 260-neuron steering circuit. We trained each configuration and its degree-preserving rewire on the same small-maze splits and evaluated them on 50 held-out layouts per size at \maze{21}, \maze{31}, and \maze{41}.
 
-\subsection{Main experiment: joint-size comparison}
+\subsubsection{Main experiment: joint-size comparison}
 The main experiment trained the 260-neuron circuit with marker preference on all eleven sizes, \maze{11}, \maze{15}, and every ten cells from \maze{21} to \maze{101}. Each size contributed 12 training, 4 validation, and 50 held-out test layouts (Table~\ref{tab:protocol}). The seeded generator alternates between layouts with and without loops within a size and excludes duplicate layouts and seeds across splits. Every size contributes equally to the pooled test score.
 
 The comparison uses six matched training seeds. For each seed, the original circuit and its degree-preserving rewire share the input projection, initial readout, maze splits, and sequence of candidate batches. We generate one rewired graph per training seed and train and select the two policies separately. Both walking baselines run on the same held-out mazes.
 
-\subsection{Metrics and paired analysis}
+\subsubsection{Metrics and paired analysis}
 For a successful episode, logarithmic route efficiency is $1/(1+\ln(L/d^*))$, where $L$ counts every move, including revisits and backtracking. Breadth-first search on the complete layout gives the shortest possible path length $d^*$. A shortest-path run scores one and an unsuccessful run scores zero. The logarithm reduces the penalty for each additional move as routes get longer. We compute the score for each episode before averaging across layouts. Completion rate reports how often a policy found the exit, and mean moves includes all runs.
 
     Our goal is to find out: \textbf{does the original fly wiring tend to navigate more efficiently than the degree-preserving rewired control?} For each training seed (0–5), we evaluate the original and rewired policies on the same 550 held-out layouts. Within each maze size, we average the original-minus-rewired differences, then give each size equal weight. This yields one paired difference per seed. We report the mean of the six differences and use a two-sided exact sign test to assess whether either wiring wins more consistently. Assuming both wirings are equally likely to win, the p-value is the probability of observing a split at least as uneven as the one we observe, in either direction.
+\subsection{Implementation and reproduction}
+The Flask app replays physical move traces and shows move scores, visit counts, and activity by cell type. The benchmark records maze seeds, exits, loop flags, checkpoint curves, and wiring seeds. The archived hidden-exit results in \texttt{reports/} support the tables and plots. The repository README gives the current hidden-exit benchmark commands. To reproduce the scores and figures from archived episodes, run \texttt{python -m reports.rescore\_efficiency} with Matplotlib installed.
+
 \section{Results}
+\subsection{Why greedy policies get stuck}
+Greedy Q-learning and Monte Carlo choose the highest-scoring legal move at every step. However, in mazes with loops, this can lead to these methods getting stuck. Figure~\ref{fig:exploration-loops} shows how this can trap them in two loop-enabled \maze{21} mazes.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{reports/exploration-loops.pdf}
+\caption{Greedy Q-learning and Monte Carlo getting stuck in a loop.}
+\label{fig:exploration-loops}
+\end{figure}
+
+To reproduce Figure~\ref{fig:exploration-loops} in the app, set the size to \maze{21} and enable \emph{Allow loops}. Select Q-learning with seed 67 and seek to steps 104 and 105, or select Monte Carlo with seed 6 and seek to steps 221 through 233. Select \emph{Q-learning + explore} to replay the first comparison. From the repository root, run \texttt{python -m reports.plot\_exploration\_loops} with the app environment and Matplotlib installed to regenerate the vector PDF and SVG. The script also applies the count-based rule to the shipped Monte Carlo weights for the second comparison.
+
 \subsection{Markers and local baselines}
 In the early hidden-exit benchmark, marker preference increased the original circuit's completion rate from 26.7\% to 100\% across held-out \maze{11} and \maze{15} mazes, and from 11.3\% to 99.7\% on held-out \maze{21} mazes (Figure~\ref{fig:scent}).
 
@@ -263,26 +279,33 @@ The early benchmark favored the original wiring on average, while the joint-size
 
 The hypothesis applies to one extracted graph and a simplified controller. Positive recurrent weights omit inhibitory effects, and the random projection abstracts the physiological inputs to each population. Testing additional rewires per training seed could distinguish variation due to the graph from variation due to training. Matching recurrent input scale would help isolate the effect of changing connection partners.
 
-\section{Implementation and reproduction}
-The Flask app replays physical move traces and shows move scores, visit counts, and activity by cell type. The benchmark records maze seeds, exits, loop flags, checkpoint curves, and wiring seeds. The archived hidden-exit results in \texttt{reports/} support the tables and plots. The repository README gives the current hidden-exit benchmark commands. To reproduce the scores and figures from archived episodes, run \texttt{python -m reports.rescore\_efficiency} with Matplotlib installed. \href{https://github.com/mizly/COMP3106-Final}{FlyMaze repository.}
-
-To reproduce Figure~\ref{fig:exploration-loops} in the app, set the size to \maze{21} and enable \emph{Allow loops}. Select Q-learning with seed 67 and seek to steps 104 and 105, or select Monte Carlo with seed 6 and seek to steps 221 through 233. Select \emph{Q-learning + explore} to replay the first comparison. From the repository root, run \texttt{python -m reports.plot\_exploration\_loops} with the app environment and Matplotlib installed to regenerate the vector PDF and SVG. The script also applies the count-based rule to the shipped Monte Carlo weights for the second comparison.
-
-\section*{Statement of contributions}
-[Add each group member's contributions, if applicable.]
-
-\clearpage
 \begin{thebibliography}{9}
 \small
 \setlength{\itemsep}{1pt}
 \raggedright
-\bibitem{flyjack-post} Fan Pu Zeng (@FanPu\_Zeng). \href{https://x.com/FanPu_Zeng/status/2098623661171495297}{X post}.
-\bibitem{dorkenwald} S. Dorkenwald et al., \emph{Neuronal wiring diagram of an adult brain}. Nature, vol. 634, 2024. \href{https://doi.org/10.1038/s41586-024-07558-y}{doi:10.1038/s41586-024-07558-y}.
-\bibitem{data} FlyWire Consortium, \emph{FlyWire Whole-brain Connectome Connectivity Data}. Version 783.0, Zenodo, 2024. \href{https://doi.org/10.5281/zenodo.10676866}{doi:10.5281/zenodo.10676866}.
-\bibitem{annotations} FlyConnectome, \emph{FlyWire annotations}. \href{https://github.com/flyconnectome/flywire_annotations}{Annotation repository}.
-\bibitem{turnerevans} D. B. Turner-Evans et al., \emph{The Neuroanatomical Ultrastructure and Function of a Biological Ring Attractor}. Neuron, vol. 108, pp. 145--163.e10, 2020. \href{https://doi.org/10.1016/j.neuron.2020.08.006}{doi:10.1016/j.neuron.2020.08.006}.
-\bibitem{pires} P. Mussells Pires et al., \emph{Converting an allocentric goal into an egocentric steering signal}. Nature, vol. 626, pp. 808--818, 2024. \href{https://doi.org/10.1038/s41586-023-07006-3}{doi:10.1038/s41586-023-07006-3}.
-\bibitem{flygym} B. Wang and J. Chen, \texttt{fly-gym} leaky connectome RNN implementation. \href{https://github.com/ben-gitdev/fly-gym/blob/main/models/connectome_rnn_model.py}{Recurrent model source}.
-\bibitem{wilmseltz} J. Wilms and T. Eltz, \emph{Foraging scent marks of bumblebees: footprint cues rather than pheromone signals}. Naturwissenschaften, vol. 95, pp. 149--153, 2008. \href{https://doi.org/10.1007/s00114-007-0298-z}{doi:10.1007/s00114-007-0298-z}.
+\bibitem{flyjack-post} Fan Pu Zeng (@FanPu\_Zeng). X post.\newline
+\url{https://x.com/FanPu_Zeng/status/2098623661171495297}
+\bibitem{dorkenwald} S. Dorkenwald et al., \emph{Neuronal wiring diagram of an adult brain}. Nature, vol. 634, 2024.\newline
+\url{https://doi.org/10.1038/s41586-024-07558-y}
+\bibitem{data} FlyWire Consortium, \emph{FlyWire Whole-brain Connectome Connectivity Data}. Version 783.0, Zenodo, 2024.\newline
+\url{https://doi.org/10.5281/zenodo.10676866}
+\bibitem{annotations} FlyConnectome, \emph{FlyWire annotations}.\newline
+\url{https://github.com/flyconnectome/flywire_annotations}
+\bibitem{turnerevans} D. B. Turner-Evans et al., \emph{The Neuroanatomical Ultrastructure and Function of a Biological Ring Attractor}. Neuron, vol. 108, pp. 145--163.e10, 2020.\newline
+\url{https://doi.org/10.1016/j.neuron.2020.08.006}
+\bibitem{pires} P. Mussells Pires et al., \emph{Converting an allocentric goal into an egocentric steering signal}. Nature, vol. 626, pp. 808--818, 2024.\newline
+\url{https://doi.org/10.1038/s41586-023-07006-3}
+\bibitem{flygym} B. Wang and J. Chen, \texttt{fly-gym} leaky connectome RNN implementation.\newline
+\url{https://github.com/ben-gitdev/fly-gym/blob/main/models/connectome_rnn_model.py}
+\bibitem{wilmseltz} J. Wilms and T. Eltz, \emph{Foraging scent marks of bumblebees: footprint cues rather than pheromone signals}. Naturwissenschaften, vol. 95, pp. 149--153, 2008.\newline
+\url{https://doi.org/10.1007/s00114-007-0298-z}
 \end{thebibliography}
+
+We used GPT-6.2 Sol to generate and debug code. We independently reviewed,
+fact-checked, and edited all material and take full responsibility for
+the final work.
+
+\section{Link to implementation}
+Repo: \url{https://github.com/mizly/COMP3106-Final} \\
+Demo: \url{https://flymaze-8bf244768292.herokuapp.com/}
 \end{document}
