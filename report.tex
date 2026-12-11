@@ -52,6 +52,13 @@ FlyWire provides a directed connectivity map of an adult fruit fly brain \cite{d
 
 We train the original and rewired FlyWire controllers and Q-learning with a quadratic visit cost. Each legal move is scored by subtracting a cost proportional to the square of its destination's visit count from its learned score. A policy can choose to revisit a cell when its score outweighs the cost. We evaluate these policies alongside greedy Monte Carlo, ADP + explore, and a DFS walker. We also measure how training changes each learned policy's performance.
 
+\par\noindent\begin{minipage}{\linewidth}
+\subsection{Related work}
+Turner-Evans et al.\ characterized the ring-attractor circuit that maintains the fly's heading, and Mussells Pires et al.\ showed how PFL3 neurons combine heading and goal signals to produce a steering signal \cite{turnerevans,pires}. These studies guided our choice of cell types. Goulard et al.\ used a central-complex model with path integration and vector memory to study how insects approach targets and follow routes \cite{goulard}. In FlyMaze, the agent must discover the exit from local wall and visit information. The controller receives no heading or goal angle, and a learned readout maps circuit activity directly to grid moves.
+
+Costi et al.\ used the fruit fly connectome as a fixed recurrent network for time-series forecasting and tested randomized connections and weights separately \cite{costi}. We use the same general idea of training a readout on fixed recurrent activity, adapting the leaky update from \texttt{fly-gym} \cite{flygym}. Our readout learns from the outcomes of its own moves, which determine what it observes next. \textbf{We test whether the original connectivity of a selected navigation circuit improves held-out route efficiency relative to a control that preserves every neuron's in-degree and out-degree.}
+\end{minipage}
+
 \section{Methods}
 \subsection{Maze and agents}
 \subsubsection{Environment and observations}
@@ -172,7 +179,7 @@ Q-learning completed 1,199 of 1,200 test runs and had mean route efficiency of 0
 \begin{table}[!htb]
 \centering
 \small
-\caption{Performance on 200 held-out mazes. Learned policies are averaged over six seeds. Moves include timeouts. Pre-training efficiency uses each policy's evaluation rule on the same test mazes.}
+\caption{Performance on 200 held-out mazes. Learned policies are averaged over six seeds. Moves include timeouts. Pre-training efficiency is shown for the policies evaluated with the quadratic visit cost, using the same rule and test mazes before and after training.}
 \label{tab:quadratic}
 \begin{tabularx}{0.89\linewidth}{@{}Yrrrr@{}}
 \toprule
@@ -180,7 +187,7 @@ Method & Success (\%) & Moves & Efficiency & Pre-training efficiency\\\midrule
 Original FlyWire & 97.5 & 243.7 & 0.552 & 0.456\\
 Degree-preserving rewire & 97.0 & 256.3 & 0.547 & 0.447\\
 Q-learning & 99.9 & 140.7 & 0.701 & 0.675\\
-Monte Carlo & 87.9 & 252.9 & 0.638 & 0.050\\
+Monte Carlo & 87.9 & 252.9 & 0.638 &\\
 ADP + explore & 100.0 & 289.8 & 0.437 & ---\\
 DFS walker & 100.0 & 131.2 & 0.700 & ---\\
 \bottomrule
@@ -198,9 +205,9 @@ The original FlyWire readout changed 14.6\% of multi-action decisions relative t
 \end{figure}
 \end{minipage}
 
-The original-minus-rewire gap was $+0.0048$ in pooled efficiency, with paired sample standard deviation 0.143. Each wiring won three of six pairs ($p=1.000$). The paired results give little evidence of an advantage for the original wiring under the quadratic rule.
-
 \noindent\begin{minipage}{\linewidth}
+The original-minus-rewire gap was $+0.0048$ in pooled efficiency. The six paired differences ranged from $-0.159$ to $+0.252$, with a sample standard deviation of 0.143. Each wiring won three of six pairs ($p=1.000$, two-sided exact sign test).
+
 On the first held-out \maze{21} layout, the exported FlyWire checkpoint chose a previously visited cell on move 21 despite an unvisited option. Its adjusted score for the previously visited destination was 0.0477, compared with approximately zero for the unvisited destination. Figure~\ref{fig:replay} traces this episode and the Q-learning, Monte Carlo, and ADP episodes on the same maze.
 
 \begin{figure}[H]
@@ -218,21 +225,24 @@ Greedy Q-learning and Monte Carlo choose the highest-scoring legal move at every
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.76\linewidth]{reports/exploration-loops.pdf}
-\caption{Greedy Q-learning and Monte Carlo getting stuck in a loop.}
+\caption{Looping behavior for greedy Q-learning and Monte Carlo on \maze{21} mazes. In the simulator, enable \emph{Allow loops} and select the greedy policy, seed, and steps shown in each panel.}
 \label{fig:exploration-loops}
 \end{figure}
 \end{minipage}
 
-To reproduce Figure~\ref{fig:exploration-loops} in the app, set the size to \maze{21} and enable \emph{Allow loops}. Select \emph{Q-learning (greedy baseline)} with seed 67 and seek to steps 104 and 105, or select \emph{Monte Carlo (greedy baseline)} with seed 6 and seek to steps 244 through 250.
 
 \section{Discussion}
-The visit-cost policy gives the learned score a direct role at every legal choice. The frequency of moves to more-visited destinations measures where that role extends beyond ties. The matched initializations measure what training adds under the same visit-cost rule. The DFS walker and ADP model hold explicit information about visited cells and tried transitions respectively. The learned controllers instead combine current observations with visit counts and, for FlyWire, a recurrent state.
+Most Q-learning decisions that differed from the visit-cost rule occurred when candidate cells had equal visit counts. The FlyWire readouts chose more-visited cells more often. These diagnostics describe how learned scores affect choices along each policy's trajectory. An independent rollout using the visit cost alone would show how much the learned scores improve exploration over a full episode. The DFS walker and ADP model also have access to different forms of memory, tracking visited cells and tried transitions, respectively.
 
-For Q-learning, most changes due to learned scores came from choices among equally visited neighbors. FlyWire overrode the visit preference more often and improved over its initial readout. Monte Carlo improved from 0.050 to 0.638 efficiency. Its zero weights initially tie all legal moves, so the direction order determines its pre-training route. After training it still timed out on 145 test runs, and Figure~\ref{fig:exploration-loops} illustrates one way greedy choices can get stuck. The evaluation covers four maze sizes from \maze{11} through \maze{31}.
+The experiment tests one extracted circuit with positive recurrent weights and a random input projection. It abstracts away inhibitory effects and the physiological inputs to each population. The rewire changes connection partners and shuffles weights before normalization, so the total incoming weight can also change for individual neurons. With six pairs and one rewire per training seed, the observed spread combines variation from training and graph randomization. Testing multiple rewires per training seed and adding an original-topology control with shuffled weights would help distinguish these effects. Matching the recurrent input scale across graphs would further clarify the role of connection partners.
 
-The hypothesis applies to one extracted graph and a simplified controller. Positive recurrent weights omit inhibitory effects, and the random projection abstracts the physiological inputs to each population. Testing additional rewires per training seed could distinguish variation due to the graph from variation due to training. Matching recurrent input scale would help isolate the effect of changing connection partners.
+\section{Conclusion}
+Training improved average held-out route efficiency for both FlyWire controllers by roughly 0.10. The original wiring averaged 0.552 and the degree-preserving rewire averaged 0.547, with three wins apiece across six matched pairs. The small pooled gap and mixed results across seeds give little evidence for our hypothesis that the original wiring improves route efficiency under this training and visit-cost protocol.
 
-\begin{thebibliography}{9}
+Across 200 held-out mazes, Q-learning with the quadratic visit cost and the DFS walker had the highest mean route efficiencies (0.701 and 0.700). DFS reached every exit and used fewer moves on average (131.2 versus 140.7). Greedy Monte Carlo had higher mean efficiency than either FlyWire controller but completed fewer runs, while ADP + explore reached every exit with lower mean efficiency.
+
+\clearpage
+\begin{thebibliography}{10}
 \small
 \setlength{\itemsep}{1pt}
 \raggedright
@@ -248,6 +258,10 @@ The hypothesis applies to one extracted graph and a simplified controller. Posit
 \url{https://doi.org/10.1016/j.neuron.2020.08.006}
 \bibitem{pires} P. Mussells Pires et al., \emph{Converting an allocentric goal into an egocentric steering signal}. Nature, vol. 626, pp. 808--818, 2024.\newline
 \url{https://doi.org/10.1038/s41586-023-07006-3}
+\bibitem{goulard} R. Goulard, S. Heinze, and B. Webb, \emph{Emergent spatial goals in an integrative model of the insect central complex}. PLOS Computational Biology, vol. 19, no. 12, e1011480, 2023.\newline
+\url{https://doi.org/10.1371/journal.pcbi.1011480}
+\bibitem{costi} L. Costi et al., \emph{The Drosophila Connectome as a Computational Reservoir for Time-Series Prediction}. Biomimetics, vol. 10, no. 5, 341, 2025.\newline
+\url{https://doi.org/10.3390/biomimetics10050341}
 \bibitem{flygym} B. Wang and J. Chen, \texttt{fly-gym} leaky connectome RNN implementation.\newline
 \url{https://github.com/ben-gitdev/fly-gym/blob/main/models/connectome_rnn_model.py}
 \bibitem{rlslides} Z. Rabinovich, \emph{Reinforcement Learning}, COMP 3106 Introduction to AI, slides 24--25. Based on the AIMA Slide Pack and prior slides by M. Holden.
