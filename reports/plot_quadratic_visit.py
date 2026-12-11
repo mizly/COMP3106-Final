@@ -1,4 +1,4 @@
-"""Build the retraining figures with `python -m reports.plot_quadratic_visit`."""
+"""Build the quadratic visit-cost benchmark figures with `python -m reports.plot_quadratic_visit`."""
 
 import gzip
 import json
@@ -16,6 +16,7 @@ SERIES = (
     ("fly", "Original FlyWire", "#17644e", "o", "-"),
     ("fly_rewired", "Rewired FlyWire", "#b55222", "s", "-"),
     ("q_learning_explore", "Q-learning", "#285ea0", "D", "-"),
+    ("monte_carlo", "Monte Carlo", "#9b366d", "v", "-"),
     ("adp_explore", "ADP + explore", "#744c96", "^", "--"),
     ("dfs_walk", "DFS walker", "#343834", "P", "--"),
 )
@@ -87,19 +88,23 @@ def plot_replay(data):
     layout = data["splits"]["test_21"][0]
     size, seed, loops = layout["size"], layout["seed"], layout["loops"]
     maze = generate_maze(size, seed, loops)
-    agents = (("fly", "Original FlyWire"), ("q_learning_explore", "Q-learning"), ("adp_explore", "ADP + explore"))
+    agents = (
+        ("fly", "Original FlyWire"), ("q_learning_explore", "Q-learning"),
+        ("monte_carlo", "Monte Carlo"), ("adp_explore", "ADP + explore"),
+    )
     replays = [simulate(maze, name, utilities=name == "fly") for name, _ in agents]
     counts = [np.bincount(trace["steps"], minlength=size**2).reshape(size, size) for trace in replays]
     norm = LogNorm(vmin=1, vmax=max(visits.max() for visits in counts))
     cmap = LinearSegmentedColormap.from_list("visits", ["#ccece3", "#429c9e", "#153451"])
     walls = ~np.asarray(maze["open"]).reshape(size, size)
-    fig, axes = plt.subplots(1, 3, figsize=(7, 2.75), layout="constrained")
+    fig, axes = plt.subplots(1, len(agents), figsize=(7, 2.25), layout="constrained")
     for ax, (_, label), trace, visits in zip(axes, agents, replays, counts):
         colors = cmap(norm(np.maximum(visits, 1)))
         colors[visits == 0] = to_rgba("#f1eee7")
         colors[walls] = to_rgba(INK)
         ax.imshow(colors, interpolation="nearest")
-        ax.set_title(f"{label}\n{len(trace['steps']) - 1} moves", fontsize=9)
+        outcome = " moves" if trace["path"] else " moves, timed out"
+        ax.set_title(f"{label}\n{len(trace['steps']) - 1}{outcome}", fontsize=9)
         for key, marker, edge in (("start", "o", "#17644e"), ("goal", "s", "#a83f26")):
             row, col = divmod(maze[key], size)
             ax.plot(col, row, marker=marker, color="white", markeredgecolor=edge,

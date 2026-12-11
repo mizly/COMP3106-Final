@@ -6,14 +6,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import ListedColormap
 
-from algorithms.local import run_linear
 from app import run_simulation
-from simulation import web_models
 
 
 CASES = (
     ("A", "Q-learning", "q_learning", 67, 104, 105),
-    ("B", "Monte Carlo", "monte_carlo", 6, 221, 233),
+    ("B", "Monte Carlo", "monte_carlo", 6, 244, 250),
 )
 PALETTE = ListedColormap(["#25362d", "#f5f1e3", "#adcebe", "#357453", "#aa513c"])
 LOOP_COLOR = "#ad4908"
@@ -41,7 +39,7 @@ def plot_maze(ax, maze, steps, first, last):
                                 "mutation_scale": 7, "shrinkA": 0, "shrinkB": 0})
     else:
         ax.plot(cols, rows, color=LOOP_COLOR, linewidth=1.7)
-        for center in (2, 8):
+        for center in (1, (last - first) // 2 + 1):
             dx = cols[center] - cols[center - 1]
             dy = rows[center] - rows[center - 1]
             ax.annotate("", (cols[center] + 0.18 * dx, rows[center] + 0.18 * dy),
@@ -62,10 +60,8 @@ def main():
         ax.set_title(f"{panel}  {title} (seed {seed})\nGreedy steps {first}\N{EN DASH}{last}", fontsize=10)
         plot_maze(ax, maze, greedy["steps"], first, last)
 
-        exploring = run_linear(maze, web_models()[algorithm]["weights"], explore=True)
-        for strategy, trace in (("greedy", greedy), ("count-based exploration", exploring)):
-            outcome = "exit reached" if trace["path"] else "exit not reached"
-            print(f"{title} (seed {seed}), {strategy}: {len(trace['steps']) - 1} moves, {outcome}")
+        outcome = "exit reached" if greedy["path"] else "exit not reached"
+        print(f"{title} (seed {seed}): {len(greedy['steps']) - 1} moves, {outcome}")
     for extension in ("pdf", "svg"):
         fig.savefig(Path(__file__).with_name(f"exploration-loops.{extension}"))
     plt.close(fig)

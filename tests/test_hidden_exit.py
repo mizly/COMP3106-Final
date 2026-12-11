@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from algorithms import ALGORITHMS, fly
+from algorithms import ALGORITHMS, fly, monte_carlo
 from algorithms.adp import optimistic_action
 from algorithms.local import FEATURE_COUNT, LocalMaze, visit_penalty
 from app import app
@@ -25,6 +25,17 @@ class HiddenExitTest(unittest.TestCase):
                     response = client.get(f"/api/simulation?size=11&algorithm={algorithm}")
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.get_json()["settings"]["algorithm"], algorithm)
+                    if algorithm == "monte_carlo":
+                        decision = response.get_json()["trace"]["decisions"][0]
+                        self.assertNotIn("adjusted_values", decision)
+                        legal = [action for action, score in enumerate(decision["values"]) if score is not None]
+                        self.assertEqual(decision["action"], max(legal, key=decision["values"].__getitem__))
+
+    def test_monte_carlo_learns_undiscounted_episode_returns(self):
+        weights = [[0.0], [0.0]]
+        episode = [((1.0,), 0, -0.5), ((1.0,), 1, 1.0)]
+        monte_carlo.update(weights, episode, rate=1.0)
+        self.assertEqual(weights, [[0.5], [1.0]])
 
     def test_quadratic_q_score_can_outweigh_visit_cost(self):
         maze = {"size": 5, "open": [i in {6, 7, 8, 11} for i in range(25)], "start": 6, "goal": 11}

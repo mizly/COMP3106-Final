@@ -34,7 +34,8 @@ TEST_SPLITS = tuple(name for name in SPLITS if name.startswith("test_"))
 LEARNING_RATES = {"monte_carlo": (0.001, 0.004), "q_learning": (0.0003, 0.001)}
 FINAL_EPSILONS = (0.05, 0.15)
 QUADRATIC_SIZES = (11, 15, 21, 31)
-QUADRATIC_Q_SETTINGS = {"rate": 0.001, "initial_epsilon": 0.25, "final_epsilon": 0.05, "discount": 0.99}
+MATCHED_LINEAR_SETTINGS = {"rate": 0.001, "initial_epsilon": 0.25, "final_epsilon": 0.05}
+MATCHED_LINEAR_METHODS = ("q_learning_explore", "monte_carlo")
 DIAGNOSTIC_COUNTS = ("legal_choices", "changes_penalty_only", "unequal_visit_choices",
                      "more_visited_choices", "penalty_overrides")
 
@@ -345,26 +346,36 @@ def compare_scaling(comparisons):
     }
 
 
+def quadratic_linear_checkpoints(algorithm, environments, seed, budget, interval, settings):
+    for moves, weights in train_rl(algorithm, environments, seed, budget, interval, **settings):
+        yield moves, {"settings": settings, "weights": weights}
+
+
 def fit_quadratic_seed(seeds):
     seed, rewire_seed = seeds
     circuit, recurrent, environments, splits, _, args = _fly_worker_context
-    settings = {**QUADRATIC_Q_SETTINGS, "visit_cost": args.q_visit_cost}
-    initial_q = {"settings": settings, "weights": [[0.0] * FEATURE_COUNT for _ in range(ACTION_COUNT)]}
-    q_checkpoints = (
-        (moves, {"settings": settings, "weights": weights})
-        for moves, weights in train_rl("q_learning", environments, seed, args.budget, args.interval, **settings)
-    )
+    learners = {}
+    for method, settings in matched_linear_settings(args).items():
+        algorithm = EXPLORATION_BASELINES.get(method, method)
+        initial = [[0.0] * FEATURE_COUNT for _ in range(ACTION_COUNT)]
+        if method == "q_learning_explore":
+            learners[method] = {"settings": settings, "weights": initial}, quadratic_linear_checkpoints(
+                algorithm, environments, seed, args.budget, args.interval, settings,
+            )
+        else:
+            learners[method] = initial, train_rl(
+                algorithm, environments, seed, args.budget, args.interval, **settings,
+            )
     fly_settings = {"visit_cost": args.visit_cost, "score_limit": args.fly_score_limit}
     original = fly.initial_policy(circuit, recurrent, seed, **fly_settings)
     rewired = fly.initial_policy(circuit, fly.recurrent_matrix(circuit, rewire_seed=rewire_seed),
                                  seed, **fly_settings)
-    learners = {
-        "q_learning_explore": (initial_q, q_checkpoints),
+    learners.update({
         "fly": (original, train_fly_evolution(original, environments, seed, args.budget, args.interval,
                                                 balance_sizes=True)),
         "fly_rewired": (rewired, train_fly_evolution(rewired, environments, seed, args.budget, args.interval,
                                                      balance_sizes=True)),
-    }
+    })
     runs = {}
     for algorithm, (initial, checkpoints) in learners.items():
         run = select_checkpoint(algorithm, chain(((0, initial),), checkpoints), splits["validation"], seed,
@@ -372,13 +383,21 @@ def fit_quadratic_seed(seeds):
         if algorithm == "fly_rewired":
             run["rewire_seed"] = rewire_seed
         untrained = {"seed": seed}
+        diagnostics = algorithm != "monte_carlo"
         for split, mazes in splits.items():
             if split.startswith("test_") or (args.validation_only and split == "validation"):
-                run[split] = evaluate(algorithm, mazes, run["checkpoint"]["weights"], diagnostics=True)
-                untrained[split] = evaluate(algorithm, mazes, initial, diagnostics=True)
+                run[split] = evaluate(algorithm, mazes, run["checkpoint"]["weights"], diagnostics=diagnostics)
+                untrained[split] = evaluate(algorithm, mazes, initial, diagnostics=diagnostics)
         runs[algorithm] = run
         runs[f"{algorithm}_initial"] = untrained
     return runs
+
+
+def matched_linear_settings(args):
+    return {
+        "q_learning_explore": {**MATCHED_LINEAR_SETTINGS, "discount": 0.99, "visit_cost": args.q_visit_cost},
+        "monte_carlo": MATCHED_LINEAR_SETTINGS.copy(),
+    }
 
 
 def run_quadratic(args):
@@ -394,7 +413,7 @@ def run_quadratic(args):
     context = circuit, recurrent, environments, splits, None, args
     rewiring = Random(f"FlyWire rewiring {args.maze_seed}")
     seeds = [(seed, rewiring.getrandbits(32)) for seed in args.training_seeds]
-    labels = ("fly", "fly_rewired", "q_learning_explore")
+    labels = ("fly", "fly_rewired", *MATCHED_LINEAR_METHODS)
     names = (*labels, *(f"{name}_initial" for name in labels))
     methods = {algorithm: {name: evaluate(algorithm, mazes) for name, mazes in evaluations.items()}
                for algorithm in (*CONTROLS, "adp_explore")}
@@ -405,6 +424,7 @@ def run_quadratic(args):
         with ProcessPoolExecutor(max_workers=args.workers, initializer=init_fly_worker, initargs=context) as executor:
             results = collect_fly_pairs(executor.map(fit_quadratic_seed, seeds), names, 1)
 
+    linear_settings = matched_linear_settings(args)
     models = {}
     for name, runs in results.items():
         method = {"runs": runs, **{split: across_seeds([run[split]["summary"] for run in runs])
@@ -416,6 +436,8 @@ def run_quadratic(args):
             method["export_transitions"] = checkpoint["transitions"]
             if name == "q_learning_explore":
                 models[name] = {**checkpoint, "seed": selected["seed"], **checkpoint["weights"]}
+            elif name == "monte_carlo":
+                models[name] = {**checkpoint, "seed": selected["seed"], "settings": linear_settings[name]}
             else:
                 models[name] = checkpoint["weights"]
             for run in runs:
@@ -429,7 +451,8 @@ def run_quadratic(args):
         "transition_budget": args.budget,
         "checkpoint_interval": args.interval,
         "fly_settings": {"visit_cost": args.visit_cost, "score_limit": args.fly_score_limit},
-        "q_settings": {**QUADRATIC_Q_SETTINGS, "visit_cost": args.q_visit_cost},
+        "q_settings": linear_settings["q_learning_explore"],
+        "mc_settings": linear_settings["monte_carlo"],
         "adp_settings": {"optimistic_value": adp.OPTIMISTIC_VALUE, "explore_threshold": adp.EXPLORE_THRESHOLD,
                          "discount": adp.DISCOUNT},
         "circuit": args.circuit,
@@ -442,7 +465,9 @@ def run_quadratic(args):
         report["fly_topology_comparison"] = compare_fly_topologies(methods)
     write_json(args.output, report)
     if args.web_models:
-        write_json(args.web_models, {**web_models(), "q_learning_explore": models["q_learning_explore"]})
+        exported = {**web_models(), **{name: models[name] for name in MATCHED_LINEAR_METHODS}}
+        exported.pop("monte_carlo_explore", None)
+        write_json(args.web_models, exported)
     if args.fly_models:
         fly.save_models(args.fly_models, {name: models[name] for name in ("fly", "fly_rewired")})
 
@@ -561,7 +586,7 @@ if __name__ == "__main__":
     scope.add_argument("--scaling-only", action="store_true",
                        help="compare the two marked fly policies and untrained references")
     scope.add_argument("--quadratic", action="store_true",
-                       help="train FlyWire and Q-learning with a quadratic visit cost and compare with ADP")
+                       help="compare FlyWire and Q-learning with quadratic visit costs against baseline methods")
     parser.add_argument("--visit-cost", type=float, default=QUADRATIC_VISIT_COST,
                         help="coefficient for the fly's quadratic visit penalty")
     parser.add_argument("--q-visit-cost", type=float, default=0.005,
@@ -592,7 +617,8 @@ if __name__ == "__main__":
     if (args.fly_only or args.scaling_only) and args.web_models:
         parser.error("--web-models requires the full benchmark with trained linear policies")
     if args.quadratic:
-        if not all(0 < value < float("inf") for value in (args.visit_cost, args.q_visit_cost, args.fly_score_limit)):
+        settings = (args.visit_cost, args.q_visit_cost, args.fly_score_limit)
+        if not all(0 < value < float("inf") for value in settings):
             parser.error("visit costs and the fly score limit must be finite and positive")
         if args.validation_only and (args.web_models or args.fly_models):
             parser.error("--validation-only cannot export app checkpoints")

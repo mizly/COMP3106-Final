@@ -2,8 +2,8 @@
 
 from .local import action_value
 
-LABEL = "Monte Carlo"
-DESCRIPTION = "A trained local policy that learns from complete episodes."
+LABEL = "Monte Carlo (greedy baseline)"
+DESCRIPTION = "A local policy trained on complete episode returns and replayed greedily."
 
 
 def update(weights, episode, rate):

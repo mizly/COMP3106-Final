@@ -1,4 +1,4 @@
-﻿\documentclass[11pt,letterpaper]{article}
+\documentclass[11pt,letterpaper]{article}
 \usepackage[margin=0.85in,headheight=14pt]{geometry}
 \usepackage{amsmath,amssymb,booktabs,tabularx,graphicx}
 \usepackage{etoolbox,fancyhdr,float,titlesec,microtype}
@@ -33,35 +33,38 @@ report. Much of the project work was completed through pair programming.
 
 
 \section{Introduction}
+\noindent\begin{minipage}{\linewidth}
 Inspired by social media posts of using a fly's brain to accomplish various tasks (gambling, scrolling Instagram, or learning calculus), we wanted to experiment and learn about this ourselves. 
-\begin{figure}[!htb]
+
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.49\linewidth]{reports/blackjack.png}
 \caption[Playing blackjack with the fly's brain]{Playing blackjack with a fly brain simulation \cite{flyjack-post}.}
 \label{fig:blackjack}
 \end{figure}
+\end{minipage}
 
-Our goal was to simulate a maze environment and compare the fly controller with methods from class, including Q-learning and adaptive dynamic programming (ADP).
+Our goal was to simulate a maze environment and compare the fly controller with methods from class, including Q-learning, Monte Carlo, and adaptive dynamic programming (ADP).
 
 An agent searching for a hidden exit must choose where to explore before it knows which route reaches the goal. We use a grid maze to study whether the recurrent connections in a fruit fly navigation circuit help a learned policy make those choices. Our hypothesis was that the original FlyWire topology would yield higher held-out route efficiency than a degree-preserving rewire under the same training and evaluation protocol.
 
 FlyWire provides a directed connectivity map of an adult fruit fly brain \cite{dorkenwald,data}. We use cell annotations to select populations from the central complex involved in heading and steering \cite{annotations,turnerevans,pires}. Their connections define the recurrent layer of a controller. A fixed projection supplies the maze observations, and a trained linear readout scores the moves. This setup makes the wiring manipulable while keeping the training algorithm and interface to the maze fixed.
 
-An initial FlyWire policy let the learned controller break ties among the least-visited neighbors. This made it difficult to tell how much navigation came from the controller. We retrained the original and rewired FlyWire circuits and Q-learning with a quadratic visit cost. Each policy can use its learned scores to favor a previously visited cell when the scores justify the cost. We compare the resulting policies with their own initializations and with the class's ADP exploration rule.
+We train the original and rewired FlyWire controllers and Q-learning with a quadratic visit cost. Each legal move is scored by subtracting a cost proportional to the square of its destination's visit count from its learned score. A policy can choose to revisit a cell when its score outweighs the cost. We evaluate these policies alongside greedy Monte Carlo, ADP + explore, and a DFS walker. We also measure how training changes each learned policy's performance.
 
 \section{Methods}
 \subsection{Maze and agents}
 \subsubsection{Environment and observations}
-The maze is a connected square grid with open cells and walls. Randomized depth-first carving builds the passages. In loop-enabled mazes, the generator removes 16\% of the eligible remaining passage walls, rounded up. The start is the top-left interior cell. A separate seeded draw places the exit uniformly among other open cells. An agent discovers it by stepping onto it.
+The maze is a connected square grid with open cells and walls. Randomized depth-first carving builds the passages. In loop-enabled mazes, the generator removes 16\% of the eligible remaining passage walls, rounded up. The start is the top-left interior cell. The exit is placed uniformly among other open cells. We say an agent completes the maze when it walks to the cell containing the exit.
 
 Moves go up, right, down, or left into an open cell and have unit cost. An episode ends at the exit or after $T=4|V|$ moves, where $V$ is the set of open cells. The learners receive 12 features consisting of four adjacent wall indicators, four indicators for the previous action, and four neighboring visit counts clipped at three and divided by three. At the initial state, the previous-action indicators are zero. The observation excludes position, exit coordinates, bearing, and distance. Different cells can produce the same observation, so the task is partially observable.
 
 \subsubsection{Quadratic visit cost}
-Let $n_t(c)$ be the number of arrivals at cell $c$ before move $t$, including the placement at the start. The counts reset each episode. For a move to $c'$ the retraining reward was
+Let $n_t(c)$ be the number of arrivals at cell $c$ before move $t$, including the placement at the start. The counts reset each episode. For a move to $c'$, the reward is
 \begin{equation}
   r_t = 2\,\mathbf{1}\{c' = g\} - \frac{0.25}{T} - c\,n_t(c')^2,
 \end{equation}
-where $g$ is the exit and $c$ is the visit-cost coefficient. The visit cost is zero on the first arrival and is $c$, $4c$, and $9c$ after one, two, and three earlier arrivals. A policy can therefore revisit a junction to backtrack, while a repeated oscillation incurs a growing cost. The readouts receive the clipped counts in the observation. The cost uses the full counts and is subtracted from the learned scores for all legal moves during training and testing.
+where $g$ is the exit and $c$ is the visit-cost coefficient. The visit cost is zero on the first arrival and is $c$, $4c$, and $9c$ after one, two, and three earlier arrivals. A policy can therefore revisit a junction to backtrack, while a repeated oscillation incurs a growing cost. The readouts receive the clipped counts in the observation. FlyWire and Q-learning also use the full counts to compute the cost subtracted from the learned scores for all legal moves during training and testing.
 
 \subsubsection{Exploration baselines}
 The DFS walker keeps a visited set and a stack for its active branch. It inspects neighboring openings in the fixed move order and walks to the first unvisited neighbor. If all neighbours have been visited, it takes one physical step back to its parent. This process traverses each search-tree edge at most twice, so it reaches any exit in a connected maze within the shared move limit. It gives a systematic local-exploration baseline with explicit memory.
@@ -88,9 +91,20 @@ Training updates the chosen action against the shaped reward and the highest adj
 \end{align}
 The weights start at zero. We use $\alpha=0.001$, $\gamma=0.99$, and $\epsilon$-greedy training. The chance of a uniformly random legal action decreases linearly from 0.25 to 0.05. Evaluation fixes the trained weights and chooses the highest adjusted value.
 
+\subsubsection{Monte Carlo control}
+Monte Carlo learns a linear score $w_a^\top x_t$ for each direction. Its reward charges a fixed extra cost when a move enters a cell that has already been visited in the episode,
+\begin{equation}
+  r_t = 2\,\mathbf{1}\{c'=g\} - \frac{0.25 + 0.10\,\mathbf{1}\{n_t(c')>0\}}{T}.
+\end{equation}
+After a complete training episode of $L$ moves, it updates the weights for every occurrence of an action from the undiscounted return $G_t=\sum_{k=t}^{L-1}r_k$,
+\begin{equation}
+  w_{a_t} \leftarrow w_{a_t} + \alpha\bigl[G_t-w_{a_t}^\top x_t\bigr]x_t.
+\end{equation}
+The policy starts with zero weights and uses the same learning rate of 0.001 and $\epsilon$-greedy schedule as Q-learning. At evaluation it chooses the highest learned score among legal moves. An episode cut short by the training budget contributes moves to the budget but supplies no return update.
+
 \subsection{FlyWire controller}
 \subsubsection{Circuit extraction and degree-preserving rewire}
-We select neurons by their primary cell-type annotations in FlyWire version 783, the Female Adult Fly Brain dataset \cite{data,annotations}. We decided to limit the number of neurons, as (due to the nature of the task) the full fly brain connectome was deemed unnecessary. The smaller circuit contains the first five populations in Table~\ref{tab:neurons}, with the additions of PFL3 and the FC2 cell-types. The resulting 260-neuron circuit is used in the main experiment. For each directed pair (neuron $i$ to neuron $j$) we first sum the synapse counts, discard self-connections (eliminating values across the diagonals of the matrix) and pairs with fewer than five synapses (as a lower number of connections means less impact on the output), and assign the remaining edges weight $\log(1+\text{count})$. Using the $\log$ reduces the impact of using the raw sum values, as a few synapses with more connections would otherwise dominate the circuit. The full circuit retains 4,976 edges. Receivers index the rows of the recurrent matrix, which is scaled to a maximum row sum of 0.9.
+We select neurons by their primary cell-type annotations in FlyWire version 783, the Female Adult Fly Brain dataset \cite{data,annotations}. We decided to limit the number of neurons, as (due to the nature of the task) the full fly brain connectome was deemed unnecessary. The 260-neuron circuit combines the heading-related populations in Table~\ref{tab:neurons} with PFL3 and the FC2 cell types involved in steering. For each directed pair (neuron $i$ to neuron $j$) we first sum the synapse counts, discard self-connections (eliminating values across the diagonals of the matrix) and pairs with fewer than five synapses (as a lower number of connections means less impact on the output), and assign the remaining edges weight $\log(1+\text{count})$. Using the $\log$ reduces the impact of using the raw sum values, as a few synapses with more connections would otherwise dominate the circuit. The full circuit retains 4,976 edges. Receivers index the rows of the recurrent matrix, which is scaled to a maximum row sum of 0.9.
 
 \begin{table}[!htb]
 \centering
@@ -122,190 +136,99 @@ The controller adapts the leaky recurrent update in \texttt{fly-gym} \cite{flygy
 \end{align}
 Here $W$ is the fixed connection matrix and entries of the fixed input projection $U$ are drawn from a zero-mean Gaussian (noise) with standard deviation 0.6. Note that $W$ is fixed to be able to measure the effectiveness of the actual fly-brain, as training it would modify the brain itself. $U$ is initialized to be random to be neutral rather than having a set input. The recurrent bias is zero, the leak $\lambda$ is 0.5 for all units (equally weighing past and present inputs), and $h_0=0$ at the start of each episode (new mazes prevent information being carried over from previous hidden states). The four components of $z_t$ score the moves. Evolution updates only $B$ and $b$, initially sampled from a zero-mean Gaussian with standard deviation 0.05. Training only these two components allows us to keep the matrix static, and see how useful the features produced by the matrix $W$ are.
 
-The biological roles in Table~\ref{tab:neurons} guided the selection of cell populations. In this controller all recurrent weights are positive, and the readout can use the activity of every selected unit. The model tests the effect of a wiring pattern in a simplified recurrent policy. During retraining, each legal move competes with adjusted score $b\tanh(z_{t,a})-c\,n_t(d_t(a))^2$. The bound $b$ sets the scale of the learned scores relative to the visit penalty.
+The biological roles in Table~\ref{tab:neurons} guided the selection of cell populations. In this controller all recurrent weights are positive, and the readout can use the activity of every selected unit. The model tests the effect of a wiring pattern in a simplified recurrent policy. Each legal move competes with adjusted score $m\tanh(z_{t,a})-c\,n_t(d_t(a))^2$. The bound $m$ sets the scale of the learned scores relative to the visit penalty.
 
 \subsubsection{Readout training and selection}
-A generation has 16 readouts. The first includes the initial readout and 15 mutations of it. In later generations, the highest-ranked readout carries forward unchanged. Each of the other 15 candidates is generated by sampling a parent uniformly from the top four readouts and adding zero-mean Gaussian noise with standard deviation 0.05 to its parameters. All candidates in a generation see the same training batch, with one layout per size during retraining. We rank candidates by mean undiscounted total reward, including the quadratic cost of every visit.
+A generation has 16 readouts. The first includes the initial readout and 15 mutations of it. In later generations, the highest-ranked readout carries forward unchanged. Each of the other 15 candidates is generated by sampling a parent uniformly from the top four readouts and adding zero-mean Gaussian noise with standard deviation 0.05 to its parameters. All candidates in a generation see the same training batch, with one layout per size. We rank candidates by mean undiscounted total reward, including the quadratic cost of every visit.
 
-We count every executed move across all candidates and episodes against the interaction budget. An unfinished generation leaves the last selected readout in place. Validation ranks trained checkpoints by completion rate and then fewer mean moves. At each checkpoint interval, we evaluate the first newly completed generation that reaches the interval. Q-learning evaluates its weights at the interval itself. We also evaluate each initialization with the same quadratic action rule to estimate what changes after training. Figure~\ref{fig:workflow} shows where the cost enters both action selection and training.
+\noindent\begin{minipage}{\linewidth}
+We count every executed move across all candidates and episodes against the interaction budget. An unfinished generation leaves the last selected readout in place. Validation ranks trained checkpoints by completion rate and then fewer mean moves. At each checkpoint interval, we evaluate the first newly completed FlyWire generation that reaches the interval. For Q-learning and Monte Carlo, we evaluate the weights available at the interval itself. We evaluate each initialization using the same action rule as its trained policy. Figure~\ref{fig:workflow} shows where the quadratic cost enters action selection and training.
 
-\begin{figure}[!htb]
+\begin{figure}[H]
 \centering
 \includegraphics[width=\linewidth]{reports/quadratic-visit-workflow.pdf}
-\caption{Quadratic visit cost in the two training pipelines. Every legal move gets an adjusted score. FlyWire selects the highest adjusted score, and Q-learning does the same except for random exploration during training. Both methods train with the shaped reward.}
+\caption{Quadratic visit cost in FlyWire and Q-learning. Both use adjusted scores and shaped rewards. Q-learning also samples random legal moves during training.}
 \label{fig:workflow}
 \end{figure}
+\end{minipage}
 
 \subsection{Experimental protocol}
-\begin{table}[!htb]
-\centering
-\small
-\caption{Data splits and interaction budgets. Budgets are per learned policy and seed.}
-\label{tab:protocol}
-\begin{tabularx}{\textwidth}{@{}lYYYr@{}}
-\toprule
-Experiment & Training & Validation & Held-out comparison & Move budget \\\midrule
-Quadratic visit cost & 12 per size (48) & 4 per size (16) & 50 per size (200) & 500,000\\
-Early benchmark & 120 at \maze{11}, \maze{15} & 30 at \maze{11}, \maze{15} &
-50 across \maze{11} and \maze{15}, plus 50 at \maze{21} & 250,000\\
-Transfer and extension & Same 120 & Same 30 &
-250 per size, \maze{21} through \maze{101} & 250,000\\
-Circuit expansion & 120 at \maze{11}, \maze{15} & 30 at \maze{11}, \maze{15} &
-50 per size at \maze{21}, \maze{31}, \maze{41} & 100,000\\
-Joint-size comparison & 12 per size (132) & 4 per size (44) &
-50 per size (550) & 1,500,000\\
-\bottomrule
-\end{tabularx}
-\end{table}
+\subsubsection{Maze splits and training settings}
+The benchmark uses \maze{11}, \maze{15}, \maze{21}, and \maze{31} layouts. Each size contributes 12 training, 4 validation, and 50 test layouts, for a total of 48 training, 16 validation, and 200 test layouts. The seeded generator alternates layouts with and without loops within each size and excludes duplicate layouts and seeds across splits. Every size contributes equally to the pooled test score. The original and rewired networks share an initial readout, input projection, and sequence of training batches for each of six matched seeds. Q-learning and Monte Carlo use the same maze splits, seed count, and move budget, with a uniformly sampled training layout per episode. The DFS walker and ADP + explore walk the same test layouts.
 
-\subsubsection{Early benchmark, transfer, and circuit expansion}
-The early hidden-exit benchmark tested whether the agents could navigate partially observable mazes at the training sizes and generalize to \maze{21}. We trained the 151-neuron circuit and the Monte Carlo and Q-learning agents on \maze{11} and \maze{15} mazes, using 120 training layouts and 30 validation layouts. The smaller mazes reduced training cost. The linear learning-rate grid was 0.001 and 0.004 for Monte Carlo, and 0.0003 and 0.001 for Q-learning. The final exploration probabilities compared were 0.05 and 0.15 for both.
-
-We extended the transfer evaluation from \maze{21} through \maze{101}, using 250 held-out layouts per size. The training and validation splits stayed fixed.
-
-To choose a circuit for joint-size training, we compared the 151-neuron circuit, its 175-neuron PFL3 expansion, and the full 260-neuron steering circuit. We trained each configuration and its degree-preserving rewire on the same small-maze splits and evaluated them on 50 held-out layouts per size at \maze{21}, \maze{31}, and \maze{41}.
-
-\subsubsection{Quadratic visit-cost retraining}
-The retraining experiment uses \maze{11}, \maze{15}, \maze{21}, and \maze{31} layouts. Each size contributes 12 training, 4 validation, and 50 test layouts (Table~\ref{tab:protocol}). The seeded generator alternates layouts with and without loops within each size and excludes duplicate layouts and seeds across splits. Every size contributes equally to the pooled test score. The original and rewired networks share an initial readout, input projection, and sequence of training batches for each of six matched seeds. Q-learning uses the same maze splits and move budget, with a uniformly sampled training layout per episode. The DFS walker and ADP + explore walk the same test layouts.
-
-A two-seed pilot used 200,000 moves per seed and maze seed 73110 for calibration. With FlyWire's visit coefficient fixed at $c=0.025$, we compared score bounds $b\in\{0.075,0.125,0.25\}$ and selected 0.075 by mean validation efficiency across the two wiring conditions. For Q-learning we compared visit coefficients 0.0001, 0.0005, 0.001, 0.0025, 0.005, and 0.01, and selected 0.005 by mean validation efficiency. The final run uses fresh layouts from maze seed 73111 and a budget of 500,000 moves per learned policy and seed.
-
-The historical joint-size experiment used the older least-visited filter on eleven sizes, \maze{11}, \maze{15}, and every ten cells from \maze{21} to \maze{101}. It trained the 260-neuron original and rewired circuits on matched batches under the larger budget in Table~\ref{tab:protocol}.
+We calibrated the visit-cost settings using two training seeds, 200,000 moves per seed, and maze seed 73110. With FlyWire's visit coefficient fixed at $c=0.025$, we compared score bounds $m\in\{0.075,0.125,0.25\}$ and selected 0.075 by mean validation efficiency across the two wiring conditions. For Q-learning we compared visit coefficients 0.0001, 0.0005, 0.001, 0.0025, 0.005, and 0.01, and selected 0.005 by mean validation efficiency. The benchmark uses fresh layouts from maze seed 73111 and a budget of 500,000 moves per learned policy and seed.
 
 \subsubsection{Metrics and paired analysis}
 For a successful episode, logarithmic route efficiency is $1/(1+\ln(L/d^*))$, where $L$ counts every move, including revisits and backtracking. Breadth-first search on the complete layout gives the shortest possible path length $d^*$. A shortest-path run scores one and an unsuccessful run scores zero. The logarithm reduces the penalty for each additional move as routes get longer. We compute the score for each episode before averaging across layouts. Completion rate reports how often a policy found the exit, and mean moves includes all runs.
 
-For each training seed (0--5), we evaluate both wirings on the same test layouts and average the original-minus-rewired differences across sizes. We report the mean of the six paired differences and a two-sided exact sign test. At each step with more than one legal move, we record whether the chosen action differs from the minimum-cost action with fixed direction-order ties. This comparison holds the observed trajectory fixed. Among decisions with unequal destination counts, we count how often the policy chooses a destination with more than the minimum number of visits. We also compare held-out efficiency before and after training.
+For each training seed (0--5), we evaluate both wirings on the same test layouts and average the original-minus-rewired differences across sizes. We report the mean of the six paired differences and a two-sided exact sign test. For FlyWire and Q-learning, at each step with more than one legal move, we record whether the chosen action differs from the minimum-cost action with fixed direction-order ties. This comparison holds the observed trajectory fixed. Among decisions with unequal destination counts, we count how often the policy chooses a destination with more than the minimum number of visits. We also compare held-out efficiency before and after training.
 \subsection{Implementation and reproduction}
-The Flask app replays physical move traces and shows learned and adjusted move scores, visit counts, and fly activity by cell type. The retraining archive \nolinkurl{reports/quadratic-visit-benchmark.json.gz} records maze seeds, exits, loop flags, checkpoint curves, wiring seeds, and diagnostic counts for each test maze. The repository README gives the benchmark command.
+The Flask app replays physical move traces and shows learned and adjusted move scores, visit counts, and fly activity by cell type. The benchmark archive \nolinkurl{reports/quadratic-visit-benchmark.json.gz} records maze seeds, exits, loop flags, checkpoint curves, wiring seeds, and diagnostic counts for each test maze. The repository README gives the benchmark command.
 
 \section{Results}
-\subsection{Quadratic visit-cost retraining}
-Q-learning completed 1,199 of 1,200 test runs and had mean route efficiency of 0.701, close to the DFS walker's 0.700. The original FlyWire policy completed 97.5\% of runs and achieved 0.552 efficiency. It finished more efficiently than ADP + explore (0.437), while ADP reached every exit. ADP spent 58.3\% of its moves on already visited squares as it worked through untried state-action pairs.
+\subsection{Held-out performance}
+Q-learning completed 1,199 of 1,200 test runs and had mean route efficiency of 0.701, close to the DFS walker's 0.700. Greedy Monte Carlo completed 1,055 of 1,200 runs and achieved 0.638 efficiency. The original FlyWire policy completed 97.5\% of runs and achieved 0.552 efficiency. It finished more efficiently than ADP + explore (0.437), while ADP reached every exit. ADP spent 58.3\% of its moves on already visited squares as it worked through untried state-action pairs.
 
 \begin{table}[!htb]
 \centering
 \small
-\caption{Quadratic visit-cost experiment on 200 held-out mazes. Learned policies are averaged over six seeds. Mean moves includes timeouts.}
+\caption{Performance on 200 held-out mazes. Learned policies are averaged over six seeds. Moves include timeouts. Pre-training efficiency uses each policy's evaluation rule on the same test mazes.}
 \label{tab:quadratic}
 \begin{tabularx}{0.89\linewidth}{@{}Yrrrr@{}}
 \toprule
-Method & Success (\%) & Moves & Efficiency & Initial efficiency\\\midrule
+Method & Success (\%) & Moves & Efficiency & Pre-training efficiency\\\midrule
 Original FlyWire & 97.5 & 243.7 & 0.552 & 0.456\\
 Degree-preserving rewire & 97.0 & 256.3 & 0.547 & 0.447\\
 Q-learning & 99.9 & 140.7 & 0.701 & 0.675\\
+Monte Carlo & 87.9 & 252.9 & 0.638 & 0.050\\
 ADP + explore & 100.0 & 289.8 & 0.437 & ---\\
 DFS walker & 100.0 & 131.2 & 0.700 & ---\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-The original FlyWire readout changed 14.6\% of multi-action decisions relative to the visit cost alone, including choices among equal counts. When the counts differed, it chose a more-visited cell in 7.4\% of decisions, up from 4.8\% at initialization. The rewired readout changed 17.8\% of multi-action decisions and selected a more-visited cell in 10.8\% of unequal-count decisions. Q-learning changed 7.3\% of multi-action decisions and chose a more-visited cell in 139 of 154,896 unequal-count decisions (0.09\%). Its efficiency increased from 0.675 to 0.701, with an improvement in each seed. The original FlyWire policy gained 0.096 efficiency on average over initialization, improving in four of six seeds. The rewire gained 0.100, improving in all six seeds.
+\noindent\begin{minipage}{\linewidth}
+The original FlyWire readout changed 14.6\% of multi-action decisions relative to the visit cost alone, including choices among equal counts. When the counts differed, it chose a more-visited cell in 7.4\% of decisions, up from 4.8\% at initialization. The rewired readout changed 17.8\% of multi-action decisions and selected a more-visited cell in 10.8\% of unequal-count decisions. Q-learning changed 7.3\% of multi-action decisions and chose a more-visited cell in 139 of 154,896 unequal-count decisions (0.09\%). Its efficiency increased from 0.675 to 0.701, with an improvement in each seed. The original FlyWire policy gained 0.096 efficiency on average over initialization, improving in four of six seeds. The rewire gained 0.100, improving in all six seeds. Figure~\ref{fig:quadratic} shows efficiency by maze size.
 
-\begin{figure}[!htb]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.89\linewidth]{reports/quadratic-visit-efficiency.pdf}
 \caption{Held-out route efficiency by maze size. Each point averages 50 layouts and, for learned policies, six training seeds.}
 \label{fig:quadratic}
 \end{figure}
+\end{minipage}
 
 The original-minus-rewire gap was $+0.0048$ in pooled efficiency, with paired sample standard deviation 0.143. Each wiring won three of six pairs ($p=1.000$). The paired results give little evidence of an advantage for the original wiring under the quadratic rule.
 
-On the first held-out \maze{21} layout, the exported FlyWire checkpoint chose a previously visited cell on move 21 despite an unvisited option. Its adjusted score for the previously visited destination was 0.0477, compared with approximately zero for the unvisited destination. Figure~\ref{fig:replay} traces this episode and the Q-learning and ADP episodes on the same maze.
+\noindent\begin{minipage}{\linewidth}
+On the first held-out \maze{21} layout, the exported FlyWire checkpoint chose a previously visited cell on move 21 despite an unvisited option. Its adjusted score for the previously visited destination was 0.0477, compared with approximately zero for the unvisited destination. Figure~\ref{fig:replay} traces this episode and the Q-learning, Monte Carlo, and ADP episodes on the same maze.
 
-\begin{figure}[!htb]
+\begin{figure}[H]
 \centering
 \includegraphics[width=\linewidth]{reports/quadratic-visit-replay.pdf}
 \caption{Visit counts on the first held-out \maze{21} maze (loop-enabled, maze seed 3479216923). The circle marks the start and the square marks the exit. The arrow shows FlyWire's first move that selected a more-visited destination when a less-visited one was available. Cream cells were unvisited.}
 \label{fig:replay}
 \end{figure}
+\end{minipage}
 
-\subsection{Historical baselines and hard visit rules}
+\subsection{Greedy baseline examples}
+\noindent\begin{minipage}{\linewidth}
 Greedy Q-learning and Monte Carlo choose the highest-scoring legal move at every step. However, in mazes with loops, this can lead to these methods getting stuck. Figure~\ref{fig:exploration-loops} shows how this can trap them in two loop-enabled \maze{21} mazes.
 
-\begin{figure}[!htb]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.76\linewidth]{reports/exploration-loops.pdf}
 \caption{Greedy Q-learning and Monte Carlo getting stuck in a loop.}
 \label{fig:exploration-loops}
 \end{figure}
+\end{minipage}
 
-To reproduce Figure~\ref{fig:exploration-loops} in the app, set the size to \maze{21} and enable \emph{Allow loops}. Select the greedy Q-learning baseline with seed 67 and seek to steps 104 and 105, or select Monte Carlo with seed 6 and seek to steps 221 through 233.
-
-\subsection{Markers and local baselines}
-In the early hidden-exit benchmark, marker preference increased the original circuit's completion rate from 26.7\% to 100\% across held-out \maze{11} and \maze{15} mazes, and from 11.3\% to 99.7\% on held-out \maze{21} mazes (Figure~\ref{fig:marker-ablation}).
-
-\begin{figure}[!htb]
-\centering
-\includegraphics[width=0.65\linewidth]{reports/hidden-exit-marker-completion.png}
-\caption{Completion rates for the original FlyWire circuit with and without marker preference on held-out hidden-exit mazes. Both conditions use the same observations and training reward. Rates are averaged over six training seeds.}
-\label{fig:marker-ablation}
-\end{figure}
-
-In the early hidden-exit benchmark, validation selected learning rates of 0.001 for Monte Carlo and 0.0003 for Q-learning, with a final exploration probability of 0.15 for both. At evaluation, the historical Q-learning exploration rule used the learned score to break ties among the least-tried actions from the current cell. This increased completion from 26.0\% to 60.0\% and mean logarithmic route efficiency from 0.180 to 0.253 (Table~\ref{tab:early}).
-
-\begin{table}[!htb]
-\centering
-\small
-\caption{Early hidden-exit results on 50 held-out \maze{21} mazes. Learned policies are averaged over six seeds.}
-\label{tab:early}
-\begin{tabularx}{0.84\linewidth}{@{}Yrrr@{}}
-\toprule
-Method & Success (\%) & Moves & Route efficiency\\\midrule
-DFS walker & 100.0 & 128.5 & 0.659\\
-Monte Carlo & 81.7 & 258.1 & 0.529\\
-Q-learning & 26.0 & 627.0 & 0.180\\
-Q-learning with hard action-count rule & 60.0 & 468.0 & 0.253\\
-Original, markers off & 11.3 & 730.8 & 0.093\\
-Original, markers on & 99.7 & 143.0 & 0.667\\
-Rewired, markers on & 99.7 & 157.8 & 0.615\\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-With marker preference enabled, the original network had a mean efficiency of 0.667 to the rewire's 0.615 on \maze{21} mazes. Across the held-out \maze{11}, \maze{15}, and \maze{21} mazes, the original was ahead in five of six pairs by 0.030 on average ($p=0.219$).
-
-\subsection{Transfer and circuit selection}
-In the small-maze training protocol, the original circuit had a positive mean gap over the rewire across the larger sizes (Figure~\ref{fig:transfer}). The gap grew by 0.015 from \maze{31} to \maze{51}, an increase in all six matched pairs ($p=0.031$). In the extension, it fell from 0.017 at \maze{61} to 0.008 at \maze{101} ($p=0.688$ for the change). The gap did not widen consistently across the full range of sizes.
-
-\begin{figure}[!htb]
-\centering
-\includegraphics[width=0.90\linewidth]{reports/fly-maze-scaling.png}
-\caption{Transfer to larger mazes for the 151-neuron circuit trained on small layouts. Each size uses 250 held-out mazes. Panel B shows the mean original-minus-rewired gap across six training seeds.}
-\label{fig:transfer}
-\end{figure}
-
-In the circuit-selection experiment, original route efficiency was 0.564 for the compass circuit, 0.557 with PFL3, and 0.580 with PFL3 and FC2. The full circuit was ahead of the smaller one in four of six matched seeds ($p=0.688$). We used the full circuit for joint-size training to include the steering-related populations. The comparison varied both the populations and the number of units.
-
-\subsection{Historical joint training and wiring comparison}
-The original circuit completed slightly more mazes than its degree-preserving rewire, while their pooled route efficiencies both rounded to 0.532 (Table~\ref{tab:joint}). The original-minus-rewire efficiency difference was $-0.0009$, with a paired sample standard deviation of 0.013. Each wiring won three of the six pairs ($p=1.000$). The difference also changed sign across sizes (Figure~\ref{fig:joint}). The DFS walker had the highest pooled route efficiency.
-
-\begin{table}[!htb]
-\centering
-\small
-\caption{Joint-size results across 550 test mazes. Learned policies are averaged over six matched seeds.}
-\label{tab:joint}
-\begin{tabularx}{0.84\linewidth}{@{}Yrrr@{}}
-\toprule
-Method & Success (\%) & Moves & Route efficiency\\\midrule
-DFS walker & 100.0 & 1,301.7 & 0.573\\
-Original FlyWire & 96.1 & 2,313.3 & 0.532\\
-Degree-preserving rewire & 94.9 & 2,481.7 & 0.532\\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\begin{figure}[!htb]
-\centering
-\includegraphics[width=0.90\linewidth]{reports/steering-all-sizes.png}
-\caption{Held-out route efficiency after joint-size training. Each point in panel A averages 50 mazes for that size and, for learned policies, six seeds. Panel B shows the mean paired gap between the original and degree-preserving control.}
-\label{fig:joint}
-\end{figure}
+To reproduce Figure~\ref{fig:exploration-loops} in the app, set the size to \maze{21} and enable \emph{Allow loops}. Select \emph{Q-learning (greedy baseline)} with seed 67 and seek to steps 104 and 105, or select \emph{Monte Carlo (greedy baseline)} with seed 6 and seek to steps 244 through 250.
 
 \section{Discussion}
 The visit-cost policy gives the learned score a direct role at every legal choice. The frequency of moves to more-visited destinations measures where that role extends beyond ties. The matched initializations measure what training adds under the same visit-cost rule. The DFS walker and ADP model hold explicit information about visited cells and tried transitions respectively. The learned controllers instead combine current observations with visit counts and, for FlyWire, a recurrent state.
 
-For Q-learning, most of the measured role of the learned scores came from choices among equally visited neighbors. FlyWire crossed visit-count levels more often and improved over its initial readout. The new test set covers four sizes through \maze{31}. The historical results for larger layouts describe the earlier hard-filter policy.
+For Q-learning, most changes due to learned scores came from choices among equally visited neighbors. FlyWire overrode the visit preference more often and improved over its initial readout. Monte Carlo improved from 0.050 to 0.638 efficiency. Its zero weights initially tie all legal moves, so the direction order determines its pre-training route. After training it still timed out on 145 test runs, and Figure~\ref{fig:exploration-loops} illustrates one way greedy choices can get stuck. The evaluation covers four maze sizes from \maze{11} through \maze{31}.
 
 The hypothesis applies to one extracted graph and a simplified controller. Positive recurrent weights omit inhibitory effects, and the random projection abstracts the physiological inputs to each population. Testing additional rewires per training seed could distinguish variation due to the graph from variation due to training. Matching recurrent input scale would help isolate the effect of changing connection partners.
 
